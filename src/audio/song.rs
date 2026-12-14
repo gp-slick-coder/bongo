@@ -4,7 +4,9 @@
 use std::{
     cell::{Cell, RefCell},
     fmt::{self, Display, Formatter},
+    future::Future,
     path::PathBuf,
+    sync::OnceLock,
     time::Instant,
 };
 
@@ -12,6 +14,7 @@ use glib::{ParamSpec, ParamSpecBoolean, ParamSpecObject, ParamSpecString, ParamS
 use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
 use itertools::Itertools;
 use lofty::{
+    config::ParseOptions,
     prelude::{Accessor, TaggedFileExt},
     probe::Probe,
     tag::ItemKey,
@@ -87,21 +90,39 @@ impl SongData {
     }
 
     pub fn from_uri(uri: &str) -> Self {
+        Self::load(uri).unwrap_or_default()
+    }
+
+    /// Reads the song's metadata, without the cover art.
+    ///
+    /// This is a blocking operation, and can be called from any thread.
+    /// Returns `None` if the file is not a song we can read.
+    pub fn load(uri: &str) -> Option<Self> {
         let now = Instant::now();
 
         let file = gio::File::for_uri(uri);
-        let path = file.path().expect("Unable to find file");
+        let path = match file.path() {
+            Some(p) => p,
+            None => {
+                warn!("Unable to find local path for {}", uri);
+                return None;
+            }
+        };
 
         let (mime_type, _) = gio::content_type_guess(Some(&path), None);
         if !mime_type.starts_with("audio") || mime_type.ends_with("x-mpegurl") {
-            return SongData::default();
+            return None;
         }
 
+        // We skip the cover art here: decoding it is by far the most
+        // expensive part of loading a song, and embedded pictures can be
+        // several megabytes each. The cover is loaded on demand instead,
+        // see Song::ensure_cover()
         let file_probe = match Probe::open(&path) {
-            Ok(p) => p,
+            Ok(p) => p.options(ParseOptions::new().read_cover_art(false)),
             Err(e) => {
                 warn!("Unable to open file {:?}: {}", path, e);
-                return SongData::default();
+                return None;
             }
         };
 
@@ -110,31 +131,23 @@ impl SongData {
                 Ok(f) => f,
                 Err(e) => {
                     warn!("Unable to read parsed file {:?}: {}", path, e);
-                    return SongData::default();
+                    return None;
                 }
             },
             Err(e) => {
                 warn!("Unable to parse file type {:?}: {}", path, e);
-                return SongData::default();
+                return None;
             }
         };
-
-        let mut cover_cache = CoverCache::global().lock().unwrap();
 
         let mut artist = None;
         let mut title = None;
         let mut album = None;
-        let mut cover_art = None;
-        let mut cover_uuid = None;
         if let Some(tag) = tagged_file.primary_tag() {
             debug!("Found primary tag");
             artist = Some(tag.get_strings(ItemKey::TrackArtist).join(", "));
             title = tag.title().map(|s| s.to_string());
             album = tag.album().map(|s| s.to_string());
-            if let Some(res) = cover_cache.cover_art(&path, tag) {
-                cover_art = Some(res.0);
-                cover_uuid = Some(res.1);
-            }
         } else {
             warn!("Unable to load primary tag for: {}", uri);
             for tag in tagged_file.tags() {
@@ -142,10 +155,6 @@ impl SongData {
                 artist = Some(tag.get_strings(ItemKey::TrackArtist).join(", "));
                 title = tag.title().map(|s| s.to_string());
                 album = tag.album().map(|s| s.to_string());
-                if let Some(res) = cover_cache.cover_art(&path, tag) {
-                    cover_art = Some(res.0);
-                    cover_uuid = Some(res.1);
-                }
 
                 if artist.is_some() && title.is_some() {
                     break;
@@ -188,16 +197,16 @@ impl SongData {
             now.elapsed().as_millis()
         );
 
-        SongData {
+        Some(SongData {
             artist,
             title,
             album,
-            cover_art,
-            cover_uuid,
+            cover_art: None,
+            cover_uuid: None,
             uuid,
             duration,
             file,
-        }
+        })
     }
 
     pub fn uri(&self) -> String {
@@ -230,6 +239,7 @@ mod imp {
     #[derive(Debug, Default)]
     pub struct Song {
         pub data: RefCell<SongData>,
+        pub cover_requested: Cell<bool>,
         pub playing: Cell<bool>,
         pub selected: Cell<bool>,
     }
@@ -301,6 +311,36 @@ mod imp {
     }
 }
 
+/// The thread pool used to read song metadata.
+///
+/// Reading tags is mostly waiting on I/O, which can be slow on network
+/// file systems, so we read many files at the same time.
+fn song_thread_pool() -> &'static glib::ThreadPool {
+    static POOL: OnceLock<glib::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let n_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(4, 16) as u32;
+        glib::ThreadPool::shared(Some(n_threads)).expect("Unable to create song thread pool")
+    })
+}
+
+/// The thread pool used to load cover art.
+///
+/// Decoding large covers needs a lot of memory, so we limit the number
+/// of covers we load at the same time.
+fn cover_thread_pool() -> &'static glib::ThreadPool {
+    static POOL: OnceLock<glib::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let n_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(1, 4) as u32;
+        glib::ThreadPool::shared(Some(n_threads)).expect("Unable to create cover thread pool")
+    })
+}
+
 glib::wrapper! {
     pub struct Song(ObjectSubclass<imp::Song>);
 }
@@ -308,6 +348,37 @@ glib::wrapper! {
 impl Song {
     pub fn new(uri: &str) -> Self {
         glib::Object::builder::<Self>().property("uri", uri).build()
+    }
+
+    fn from_data(data: SongData) -> Self {
+        let song = Self::empty();
+        song.imp().data.replace(data);
+        song
+    }
+
+    /// Starts reading the song at `uri` on a worker thread.
+    ///
+    /// The work is scheduled immediately, so many songs can be read in
+    /// parallel; the returned future resolves on the calling thread's main
+    /// context, with `None` if the file is not a song we can read.
+    pub fn load_async(uri: String) -> impl Future<Output = Option<Song>> {
+        let task = song_thread_pool().push_future(move || SongData::load(&uri));
+
+        async move {
+            match task {
+                Ok(task) => match task.await {
+                    Ok(data) => data.map(Song::from_data),
+                    Err(_) => {
+                        warn!("Song loading task panicked");
+                        None
+                    }
+                },
+                Err(e) => {
+                    warn!("Unable to schedule song loading: {}", e);
+                    None
+                }
+            }
+        }
     }
 
     pub fn from_uri(uri: &str) -> Result<Song, &'static str> {
@@ -356,15 +427,72 @@ impl Song {
         }
     }
 
+    /// Starts loading the cover art in the background, unless it has
+    /// already been loaded or requested.
+    ///
+    /// The cover is not loaded when the song is created, as it is the most
+    /// expensive part of reading a song. Once loaded, the `cover` property
+    /// is notified.
+    fn ensure_cover(&self) {
+        let imp = self.imp();
+        if imp.cover_requested.replace(true) {
+            return;
+        }
+
+        let path = {
+            let data = imp.data.borrow();
+            // Songs without a UUID are either empty or invalid
+            if data.uuid().is_none() || data.cover_art.is_some() {
+                return;
+            }
+            match data.file().path() {
+                Some(p) => p,
+                None => return,
+            }
+        };
+
+        let pool = cover_thread_pool();
+        let task = match pool.push_future(move || CoverCache::load_for_path(&path)) {
+            Ok(task) => task,
+            Err(e) => {
+                warn!("Unable to schedule cover loading: {}", e);
+                return;
+            }
+        };
+
+        let song = self.downgrade();
+        glib::spawn_future_local(async move {
+            let res = match task.await {
+                Ok(res) => res,
+                Err(_) => {
+                    warn!("Cover loading task panicked");
+                    return;
+                }
+            };
+
+            if let (Some(song), Some((cover_art, cover_uuid))) = (song.upgrade(), res) {
+                {
+                    let mut data = song.imp().data.borrow_mut();
+                    data.cover_art = Some(cover_art);
+                    data.cover_uuid = Some(cover_uuid);
+                }
+                song.notify("cover");
+            }
+        });
+    }
+
     pub fn cover_texture(&self) -> Option<gdk::Texture> {
+        self.ensure_cover();
         self.imp().data.borrow().cover_texture().cloned()
     }
 
     pub fn cover_color(&self) -> Option<gdk::RGBA> {
+        self.ensure_cover();
         self.imp().data.borrow().cover_palette().map(|p| p[0])
     }
 
     pub fn cover_palette(&self) -> Option<Vec<gdk::RGBA>> {
+        self.ensure_cover();
         self.imp().data.borrow().cover_palette().cloned()
     }
 
@@ -373,6 +501,7 @@ impl Song {
     }
 
     pub fn cover_cache(&self) -> Option<PathBuf> {
+        self.ensure_cover();
         self.imp().data.borrow().cover_cache().cloned()
     }
 

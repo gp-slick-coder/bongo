@@ -21,6 +21,7 @@ mod imp {
         pub playback_state: Cell<PlaybackState>,
         pub position: Cell<u64>,
         pub current_song: RefCell<Option<Song>>,
+        pub cover_handler: RefCell<Option<glib::SignalHandlerId>>,
         pub volume: Cell<f64>,
     }
 
@@ -34,6 +35,7 @@ mod imp {
                 playback_state: Cell::new(PlaybackState::Stopped),
                 position: Cell::new(0),
                 current_song: RefCell::new(None),
+                cover_handler: RefCell::new(None),
                 volume: Cell::new(1.0),
             }
         }
@@ -153,7 +155,30 @@ impl PlayerState {
     }
 
     pub fn set_current_song(&self, song: Option<Song>) {
-        self.imp().current_song.replace(song);
+        let imp = self.imp();
+
+        // The cover art is loaded in the background, so we need to
+        // notify when it becomes available for the current song
+        if let Some(handler) = imp.cover_handler.take() {
+            if let Some(old_song) = &*imp.current_song.borrow() {
+                old_song.disconnect(handler);
+            }
+        }
+        if let Some(song) = &song {
+            let handler = song.connect_notify_local(
+                Some("cover"),
+                glib::clone!(
+                    #[weak(rename_to = state)]
+                    self,
+                    move |_, _| {
+                        state.notify("cover");
+                    }
+                ),
+            );
+            imp.cover_handler.replace(Some(handler));
+        }
+
+        imp.current_song.replace(song);
         self.imp().position.replace(0);
         self.notify("song");
         self.notify("title");

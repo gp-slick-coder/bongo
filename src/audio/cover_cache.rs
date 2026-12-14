@@ -5,10 +5,12 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::Instant,
 };
 
 use gtk::{gdk, gio, glib, prelude::*};
-use log::debug;
+use lofty::{prelude::TaggedFileExt, probe::Probe};
+use log::{debug, warn};
 use once_cell::sync::OnceCell;
 use sha2::{Digest, Sha256};
 
@@ -64,7 +66,7 @@ impl CoverCache {
         self.entries.get(uuid)
     }
 
-    fn load_cover_art(&self, tag: &lofty::tag::Tag, path: Option<&Path>) -> Option<glib::Bytes> {
+    fn load_cover_art(tag: &lofty::tag::Tag, path: Option<&Path>) -> Option<glib::Bytes> {
         if let Some(picture) = tag.get_picture_type(lofty::picture::PictureType::CoverFront) {
             debug!("Found CoverFront");
             return Some(glib::Bytes::from(picture.data()));
@@ -125,7 +127,12 @@ impl CoverCache {
         None
     }
 
-    pub fn cover_art(&mut self, path: &Path, tag: &lofty::tag::Tag) -> Option<(CoverArt, String)> {
+    /// Computes the identifier used to share cover data between songs.
+    ///
+    /// We use the album and artist to ensure we share the same cover data
+    /// for every track in the album; if we don't have an album, we use the
+    /// file name.
+    fn cover_uuid(path: &Path, tag: &lofty::tag::Tag) -> String {
         let mut album_artist = None;
         let mut track_artist = None;
         let mut album = None;
@@ -146,9 +153,6 @@ impl CoverCache {
             };
         }
 
-        // We use the album and artist to ensure we share the
-        // same cover data for every track in the album; if we
-        // don't have an album, we use the file name
         let mut hasher = Sha256::new();
         if let Some(album) = album {
             hasher.update(&album);
@@ -160,65 +164,99 @@ impl CoverCache {
             }
 
             if let Some(parent) = path.parent() {
-                hasher.update(parent.to_str().unwrap());
+                hasher.update(parent.to_string_lossy().as_bytes());
             }
         } else {
-            hasher.update(path.to_str().unwrap());
+            hasher.update(path.to_string_lossy().as_bytes());
         }
 
-        let uuid = format!("{:x}", hasher.finalize());
+        format!("{:x}", hasher.finalize())
+    }
 
-        match self.lookup(&uuid) {
-            Some(c) => {
-                debug!("Found cover for UUID '{}'", &uuid);
-                Some((c.clone(), uuid))
+    /// Loads the cover art for the song at `path`.
+    ///
+    /// This is a blocking operation: it reads the file's tags, including
+    /// the embedded pictures, decodes the cover, computes its palette, and
+    /// writes the cached copy used by MPRIS. It is meant to be called from
+    /// a worker thread, and only takes the global cache lock briefly.
+    pub fn load_for_path(path: &Path) -> Option<(CoverArt, String)> {
+        let now = Instant::now();
+
+        let probe = match Probe::open(path) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!("Unable to open {:?} for cover data: {}", path, e);
+                return None;
             }
-            None => {
-                debug!("Loading cover art for UUID: {}", &uuid);
+        };
 
-                let cover_art = self.load_cover_art(tag, path.parent());
-
-                // The pixel buffer for the cover art
-                let cover_pixbuf = if let Some(ref cover_art) = cover_art {
-                    utils::load_cover_texture(cover_art)
-                } else {
-                    None
-                };
-
-                // Cache the pixel buffer, so that the MPRIS controller can
-                // reference it later
-                let cache_path = if let Some(ref pixbuf) = cover_pixbuf {
-                    utils::cache_cover_art(&uuid, pixbuf)
-                } else {
-                    None
-                };
-
-                // The texture we draw on screen
-                let texture = cover_pixbuf.as_ref().map(gdk::Texture::for_pixbuf);
-
-                // The color palette we use for styling the UI
-                let palette = if let Some(ref pixbuf) = cover_pixbuf {
-                    utils::load_palette(pixbuf)
-                } else {
-                    None
-                };
-
-                // We want both texture and palette
-                if texture.is_some() && palette.is_some() {
-                    let res = CoverArt {
-                        texture: texture.unwrap(),
-                        palette: palette.unwrap(),
-                        cache: cache_path,
-                    };
-
-                    self.add_entry(&uuid, res.clone());
-
-                    Some((res, uuid))
-                } else {
-                    None
+        let tagged_file = match probe.guess_file_type() {
+            Ok(probe) => match probe.read() {
+                Ok(f) => f,
+                Err(e) => {
+                    warn!("Unable to read cover data from {:?}: {}", path, e);
+                    return None;
                 }
+            },
+            Err(e) => {
+                warn!("Unable to open {:?} for cover data: {}", path, e);
+                return None;
             }
+        };
+
+        // Prefer the primary tag; otherwise, use the first tag that has
+        // a picture, or just the first tag
+        let tag = tagged_file.primary_tag().or_else(|| {
+            tagged_file
+                .tags()
+                .iter()
+                .find(|t| !t.pictures().is_empty())
+                .or_else(|| tagged_file.first_tag())
+        })?;
+
+        let uuid = Self::cover_uuid(path, tag);
+
+        if let Some(c) = CoverCache::global().lock().unwrap().lookup(&uuid) {
+            debug!("Found cover for UUID '{}'", &uuid);
+            return Some((c.clone(), uuid));
         }
+
+        debug!("Loading cover art for UUID: {}", &uuid);
+
+        let cover_art = Self::load_cover_art(tag, path.parent());
+
+        // The pixel buffer for the cover art
+        let cover_pixbuf = cover_art.as_ref().and_then(utils::load_cover_texture)?;
+
+        // Cache the pixel buffer, so that the MPRIS controller can
+        // reference it later
+        let cache_path = utils::cache_cover_art(&uuid, &cover_pixbuf);
+
+        // The texture we draw on screen
+        let texture = gdk::Texture::for_pixbuf(&cover_pixbuf);
+
+        // The color palette we use for styling the UI
+        let palette = utils::load_palette(&cover_pixbuf)?;
+
+        let res = CoverArt {
+            texture,
+            palette,
+            cache: cache_path,
+        };
+
+        let res = CoverCache::global()
+            .lock()
+            .unwrap()
+            .add_entry(&uuid, res)
+            .clone();
+
+        debug!(
+            "Cover for {:?} loading time: {} ms",
+            path,
+            now.elapsed().as_millis()
+        );
+
+        Some((res, uuid))
     }
 
     pub fn clear(&mut self) {

@@ -64,43 +64,39 @@ pub fn load_cover_texture(buffer: &glib::Bytes) -> Option<gdk_pixbuf::Pixbuf> {
     }
 }
 
+/// Stores a copy of the cover art in the user's cache directory, so that
+/// it can be referenced by URI (e.g. by the MPRIS controller).
+///
+/// This is a blocking operation, and is meant to be called from a worker
+/// thread.
 pub fn cache_cover_art(uuid: &str, pixbuf: &gdk_pixbuf::Pixbuf) -> Option<PathBuf> {
     let mut cache_dir = glib::user_cache_dir();
     cache_dir.push("amberol");
     cache_dir.push("covers");
     glib::mkdir_with_parents(&cache_dir, 0o755);
 
-    cache_dir.push(format!("{}.png", &uuid));
-    let file = gio::File::for_path(&cache_dir);
-    match file.create(gio::FileCreateFlags::NONE, gio::Cancellable::NONE) {
-        Ok(stream) => {
-            debug!("Creating cover data cache at {:?}", &cache_dir);
-            pixbuf.save_to_streamv_async(
-                &stream,
-                "png",
-                &[("tEXt::Software", "amberol")],
-                gio::Cancellable::NONE,
-                move |res| {
-                    if let Err(e) = res {
-                        warn!("Unable to cache cover data: {}", e);
-                    }
-                },
-            );
-        }
-        Err(e) => {
-            if let Some(file_error) = e.kind::<glib::FileError>() {
-                match file_error {
-                    glib::FileError::Exist => (),
-                    _ => {
-                        warn!("Unable to create cache file: {}", e);
-                        return None;
-                    }
-                };
-            }
-        }
-    };
+    let cache_path = cache_dir.join(format!("{}.png", &uuid));
+    if cache_path.exists() {
+        return Some(cache_path);
+    }
 
-    Some(cache_dir)
+    // Write to a temporary file first, and then move it into place, so
+    // that nobody can see a partially written file
+    let tmp_path = cache_dir.join(format!("{}.png.{}.tmp", &uuid, glib::random_int()));
+    debug!("Creating cover data cache at {:?}", &cache_path);
+    if let Err(e) = pixbuf.savev(&tmp_path, "png", &[("tEXt::Software", "amberol")]) {
+        warn!("Unable to cache cover data: {}", e);
+        let _ = std::fs::remove_file(&tmp_path);
+        return None;
+    }
+
+    if let Err(e) = std::fs::rename(&tmp_path, &cache_path) {
+        warn!("Unable to create cache file: {}", e);
+        let _ = std::fs::remove_file(&tmp_path);
+        return None;
+    }
+
+    Some(cache_path)
 }
 
 fn color_format(has_alpha: bool) -> ColorFormat {

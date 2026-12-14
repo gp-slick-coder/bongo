@@ -1,0 +1,171 @@
+# Plan: Ordner schneller laden
+
+Ziel: Ein Ordner mit ~80 Titeln ist in **unter 2 Sekunden** in der Warteschlange,
+und die Oberfläche bleibt dabei bedienbar.
+
+Testordner: `/home/george/mediaplayer/D:/Singles/VA 2025`
+(77 FLAC-Dateien, 2,9 GB, liegt auf einem **sshfs**-Netzlaufwerk).
+
+## Befund
+
+### Was beim Laden passiert
+
+1. `Window::add_files_to_queue` ([src/window.rs](src/window.rs)) listet den Ordner auf. Das geht schnell.
+2. `Window::queue_songs` verarbeitet die Dateien **einzeln nacheinander im
+   Haupt-Thread** (`glib::idle_add_local`, eine Datei pro Durchlauf).
+3. Für jede Datei läuft `SongData::from_uri` ([src/audio/song.rs](src/audio/song.rs)):
+   - lofty liest alle Tags **einschließlich der eingebetteten Cover**
+   - `CoverCache::cover_art` ([src/audio/cover_cache.rs](src/audio/cover_cache.rs)) dekodiert das Cover
+     in voller Größe, skaliert es auf 384 px, berechnet die Farbpalette
+     (color_thief) und schreibt eine PNG-Datei in `~/.cache/amberol/covers`.
+   - Der Cover-Cache greift nur bei gleichem Album und Interpreten.
+     Bei einem Sampler (VA) hat **jeder Titel ein eigenes Cover**, deshalb
+     greift der Cache dort nie.
+   - Hat ein Titel kein eingebettetes Cover, wird nach 8 möglichen
+     Cover-Dateien gesucht (`Cover.jpg`, `folder.png` …). Über sshfs sind
+     das 8 Netzwerkzugriffe.
+
+### Die Cover im Testordner
+
+- Jede Datei hat ein eigenes eingebettetes Cover von **120 KB bis 6 MB**,
+  einige mit **4000×4000 oder 5000×5000** Pixeln.
+- Zusammen sind es **144 MB Metadaten**, die über das Netzwerk gelesen werden.
+
+### Messungen
+
+Nachgebaut mit denselben Bibliotheken (lofty, gdk-pixbuf, color_thief), mit
+warmem sshfs-Cache:
+
+| Variante | Zeit für 77 Titel |
+|---|---|
+| Wie Amberol heute (Debug-Build) | **5,4 s** (Tags 2,5 s · Cover dekodieren 2,4 s · Palette 0,3 s) |
+| Wie Amberol heute (Release-Build) | 4,5 s |
+| Tags ohne Cover lesen, ein Thread | **0,22 s** |
+| Tags ohne Cover lesen, 16 Threads | **0,05 s** |
+
+**Fazit:** Fast die gesamte Ladezeit entfällt auf die Cover. Die Tags selbst
+sind schnell gelesen.
+
+**Offen:** Die gemessenen 5 s erklären die beobachteten 20–30 s noch nicht ganz.
+Wahrscheinliche weitere Ursachen sind ein kalter sshfs-Cache (144 MB über das
+Netz), die Arbeit im Haupt-Thread zwischen den Bildaufbau-Durchläufen und der
+Debug-Build. Schritt 0 klärt das im echten Programm.
+
+### Wie g4music das löst
+
+- Tags werden **parallel in einem Thread-Pool** gelesen (`load_tags_in_threads`).
+- Ein **Tag-Cache** wird auf Platte gespeichert. Beim zweiten Öffnen wird fast
+  nichts neu gelesen.
+- Cover werden **erst bei Bedarf** geladen, also für sichtbare Zeilen und den
+  aktuellen Titel. Sie werden beim Dekodieren direkt verkleinert
+  (`from_stream_at_scale`) und in einem LRU-Cache gehalten.
+
+## Plan
+
+### Schritt 0: Ausgangswert im echten Programm messen
+- Amberol mit `RUST_LOG=amberol=debug` starten (vorher die laufende Instanz
+  schließen) und den Ordner laden.
+- Die Werte aus `Total loading time` und den `Song … loading time`-Zeilen
+  notieren, einmal mit kaltem und einmal mit warmem sshfs-Cache.
+- Zum Vergleich einmal mit Release-Build messen (`-Dprofile=default`).
+
+### Schritt 1: Cover beim Laden nicht mehr verarbeiten (größter Gewinn)
+- In `SongData::from_uri` lofty mit `ParseOptions::new().read_cover_art(false)`
+  aufrufen. Dann werden die 144 MB nicht mehr gelesen und nicht dekodiert.
+- `SongData` merkt sich nur noch Titel, Interpret, Album, Dauer und UUID. Das
+  Cover bleibt leer, bis es gebraucht wird.
+- Cover **bei Bedarf** laden:
+  - für den aktuellen Titel (Hauptansicht, Hintergrundfarben/Palette, MPRIS)
+  - für die Zeilen in der Wiedergabeliste, sobald sie sichtbar werden
+    (`QueueRow`-Bind)
+- Erwartung: 77 Titel in ca. 0,2–0,5 s statt mehrerer Sekunden.
+
+**Status: umgesetzt (noch nicht committet).**
+- `SongData::from_uri` liest Tags mit `read_cover_art(false)`.
+- `Song::ensure_cover()` lädt das Cover beim ersten Zugriff auf `cover`,
+  die Palette oder die Cache-Datei. Das Laden läuft in einem Thread-Pool
+  mit höchstens 4 Threads (wegen des Speichers bei 5000×5000-Covern).
+  Danach wird `cover` gemeldet.
+- `CoverCache::load_for_path` macht die ganze Cover-Arbeit im Worker-Thread.
+  `utils::cache_cover_art` schreibt die PNG-Datei jetzt synchron (erst in eine
+  Temp-Datei, dann umbenennen), weil der Worker keinen Main-Loop hat.
+- PlayerState, Fenster (Cover und Farben) und MPRIS hören auf `cover` des
+  aktuellen Titels und aktualisieren sich, sobald das Cover da ist.
+
+Gemessen im echten Programm (Debug-Build, Testordner):
+- `Total loading time for 77 files: 867 ms`. Das Einlesen der Tags selbst
+  braucht davon nur 174 ms (Median 2 ms pro Titel). Der Rest ist der
+  Overhead der Haupt-Thread-Schleife (eine Datei pro Idle-Durchlauf), siehe
+  Schritt 2.
+- Die Cover laden danach im Hintergrund (ca. 120–220 ms pro Cover).
+- GTKs ListView bindet bei einer so kleinen Liste Zeilen für fast alle Titel.
+  Deshalb werden trotzdem alle 76 Cover geladen, aber eben im Hintergrund.
+
+### Schritt 2: Tags parallel und außerhalb des Haupt-Threads lesen
+- In `queue_songs` das Einlesen in einen Thread-Pool verlegen
+  (`gio::spawn_blocking` oder ein eigener Pool mit
+  `available_parallelism()` Threads).
+- Die Ergebnisse als einfache Daten (`SongData`-ähnliches `Send`-Struct) per
+  `async-channel` an den Haupt-Thread zurückgeben. Erst dort werden die
+  `Song`-GObjects erzeugt, weil GObjects/Texturen nicht `Send` sind.
+- Den Fortschrittsbalken weiter aktualisieren. Titel bei vielen Dateien in
+  Blöcken einfügen (`add_songs`), damit die Liste schnell befüllt wirkt.
+- Erwartung: Die Oberfläche bleibt flüssig, und das Lesen ist über sshfs
+  parallel statt seriell.
+
+**Status: umgesetzt (noch nicht committet).**
+- `SongData::load` liest die Metadaten und gibt bei Fehlern `None` zurück.
+  Das alte `SongData::from_uri` gibt es weiter, als Hülle um `load`.
+- `Song::load_async` übergibt die Datei sofort an einen eigenen Thread-Pool
+  (4–16 Threads, je nach CPU). Das `Song`-Objekt entsteht danach im Haupt-Thread.
+- `Window::queue_songs` startet alle Dateien auf einmal und sammelt die
+  Ergebnisse in der ursprünglichen Reihenfolge ein (`glib::spawn_future_local`
+  statt `idle_add_local`).
+- Das blockweise Einfügen habe ich weggelassen. Bei diesen Zeiten bringt es
+  nichts.
+
+Gemessen im echten Programm (Debug-Build, Testordner, 77 Titel):
+- Ordner in der **schon laufenden** App öffnen: **66–111 ms** (vorher 867 ms,
+  ursprünglich mehrere Sekunden).
+- App direkt mit dem Ordner starten: ~480 ms, weil gleichzeitig das Fenster
+  aufgebaut wird.
+
+### Schritt 3: Cover-Laden selbst beschleunigen
+- Cover in einem Hintergrund-Thread laden, die fertige Textur per Kanal
+  zurückgeben.
+- Gleich beim Dekodieren verkleinern (`Pixbuf::from_stream_at_scale`), statt
+  erst 5000×5000 zu dekodieren und dann zu skalieren. Den Gewinn messen, er
+  hängt vom JPEG-Lader ab.
+- Die Palette nur für den **aktuellen** Titel berechnen, nicht für jeden Titel
+  der Liste.
+- Die Suche nach externen Cover-Dateien **einmal pro Ordner** machen und das
+  Ergebnis merken, statt 8 Zugriffe pro Titel.
+- Für kleine Zeilen-Thumbnails eine kleinere Größe (z. B. 48–96 px) verwenden.
+
+### Schritt 4 (optional): Persistenter Tag-Cache
+- Wie in g4music: Tags pro URI mit mtime und Größe auf Platte speichern
+  (`~/.cache/amberol/tags`).
+- Beim erneuten Öffnen desselben Ordners werden nur geänderte Dateien gelesen.
+  Das hilft besonders bei sshfs.
+
+### Schritt 5: Kleinigkeiten
+- `queue.contains()` ist O(n) pro Titel (O(n²) gesamt). Bei großen
+  Bibliotheken durch ein `HashSet` der UUIDs ersetzen.
+- `utils::store_playlist` und `cache_cover_art` prüfen, ob sie im Haupt-Thread
+  blockieren.
+
+## Reihenfolge und Prüfung
+
+1. Schritt 0 (messen) → Schritt 1 → erneut messen. Wahrscheinlich ist das Ziel
+   von 2 s damit schon erreicht.
+2. Schritt 2 für flüssige Oberfläche und große Ordner.
+3. Schritt 3, damit Cover trotzdem schnell erscheinen.
+4. Schritt 4 nur, wenn wiederholtes Laden über sshfs noch zu langsam ist.
+
+Bei jedem Schritt prüfen:
+- Ladezeit des Testordners (Log `Total loading time`)
+- Cover und Hintergrundfarbe des aktuellen Titels stimmen
+- Cover in der Wiedergabeliste erscheinen beim Scrollen
+- MPRIS zeigt das Cover (nutzt die Cache-Datei in `~/.cache/amberol/covers`)
+- Duplikat-Erkennung funktioniert weiter. **Achtung:** Die UUID hängt heute nicht
+  am Cover, das muss so bleiben.
