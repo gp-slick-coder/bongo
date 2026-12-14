@@ -1,5 +1,4 @@
-BONGO
-=====
+# BONGO
 
 fork of Amberol (https://gitlab.gnome.org/World/amberol)
 
@@ -17,8 +16,7 @@ Bongo plays music, and nothing else.
 ![Full UI](./data/screenshots/bongo-full.png)
 ![Compact UI](./data/screenshots/bongo-compact.png)
 
-Flatpak builds
---------------
+## Flatpak builds
 
 Bongo is not published on Flathub. You can build a development Flatpak
 from the manifest in this repository:
@@ -28,20 +26,17 @@ from the manifest in this repository:
 To build and run Bongo from source without Flatpak, see
 [development.md](./development.md).
 
-Getting in touch
-----------------
+## Getting in touch
 
 If you have questions about Bongo, please open an issue on
 [GitHub](https://github.com/gp-slick-coder/bongo/issues).
 
-Contributing
-------------
+## Contributing
 
 Please, see the [contribution guide](./CONTRIBUTING.md) if you wish to report
 and issue, fix a bug, or implement a new feature.
 
-How to obtain debugging information
------------------------------------
+## How to obtain debugging information
 
 Run Bongo from your terminal using:
 
@@ -49,31 +44,9 @@ Run Bongo from your terminal using:
 
 to obtain a full debug log.
 
-Translations
-------------
+## Copyright and licensing
 
-Bongo inherits the translations of Amberol, which are kept in the [`po`](./po)
-directory.
-
-Code of conduct
----------------
-
-Bongo follows the GNOME project [Code of Conduct](./code-of-conduct.md). All
-communications in project spaces, such as the issue tracker or
-[Discourse](https://discourse.gnome.org) are expected to follow it.
-
-About the name
---------------
-
-Bongo is a fork of Amberol. The original name comes from the [Blue Amberol
-Records](https://en.wikipedia.org/wiki/Blue_Amberol_Records), a type of cylinder
-records made of (blue) nitrocellulose, capable of playback durations of around
-four minutes, just about the length of the average song since 1990.
-
-Copyright and licensing
------------------------
-
-Copyright 2022  Emmanuele Bassi
+Copyright 2022 Emmanuele Bassi
 
 Bongo is released under the terms of the GNU General Public License, either
 version 3.0 or, at your option, any later version.
