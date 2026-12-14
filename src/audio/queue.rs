@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2022  Emmanuele Bassi
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::{cell::Cell, collections::HashSet};
+use std::cell::Cell;
 
 use gtk::{gio, glib, prelude::*, subclass::prelude::*};
 
-use crate::audio::{CoverCache, RepeatMode, ShuffleListModel, Song};
+use crate::audio::{song::SongKeys, CoverCache, RepeatMode, ShuffleListModel, Song};
 
 mod imp {
     use glib::{ParamSpec, ParamSpecEnum, ParamSpecObject, ParamSpecUInt, Value};
@@ -321,41 +321,9 @@ impl Queue {
         let mut keys = SongKeys::default();
         for i in 0..self.imp().store.n_items() {
             let item = self.imp().store.item(i).unwrap();
-            let song = item.downcast_ref::<Song>().unwrap();
-            let uri = song.uri();
-            match song.uuid() {
-                Some(uuid) => {
-                    keys.uuids.insert(uuid);
-                }
-                None => {
-                    keys.uris_without_uuid.insert(uri.clone());
-                }
-            }
-            keys.uris.insert(uri);
+            keys.insert(item.downcast_ref::<Song>().unwrap());
         }
 
         keys
-    }
-}
-
-/// The keys of the songs in a queue, see [`Queue::song_keys`].
-#[derive(Debug, Default)]
-pub struct SongKeys {
-    uuids: HashSet<String>,
-    uris: HashSet<String>,
-    uris_without_uuid: HashSet<String>,
-}
-
-impl SongKeys {
-    /// Whether the queue contains a song equal to `song`.
-    ///
-    /// This matches [`Song::equals`]: two songs are equal if they have
-    /// the same UUID, or, if either has no UUID, the same URI.
-    pub fn contains(&self, song: &Song) -> bool {
-        let uri = song.uri();
-        match song.uuid() {
-            Some(uuid) => self.uuids.contains(&uuid) || self.uris_without_uuid.contains(&uri),
-            None => self.uris.contains(&uri),
-        }
     }
 }

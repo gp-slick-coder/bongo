@@ -96,6 +96,10 @@ mod imp {
             match pspec.name() {
                 "song" => {
                     let song = value.get::<Option<Song>>().unwrap();
+                    // The cover is loaded on demand, for the songs we show
+                    if let Some(song) = &song {
+                        song.request_cover();
+                    }
                     self.song.replace(song);
                 }
                 "song-artist" => {

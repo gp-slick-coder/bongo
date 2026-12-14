@@ -165,6 +165,7 @@ impl PlayerState {
             }
         }
         if let Some(song) = &song {
+            song.request_cover();
             let handler = song.connect_notify_local(
                 Some("cover"),
                 glib::clone!(

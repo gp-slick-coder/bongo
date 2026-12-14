@@ -8,6 +8,12 @@
 //! each file, together with its modification time and size, so that files
 //! that did not change are not read again the next time they are added to
 //! the queue.
+//!
+//! The cache only grows: entries for files that were moved or deleted are
+//! never removed. Each entry takes a few hundred bytes. We deliberately do
+//! not check whether files still exist, as that would mean a round trip
+//! per file on network file systems, and would drop every entry of a share
+//! that is not mounted at the moment.
 
 use std::{
     collections::HashMap,
@@ -19,26 +25,36 @@ use std::{
 
 use gtk::glib;
 use log::{debug, warn};
-use serde_json::{json, Map, Value};
+use serde::{Deserialize, Serialize};
+
+use crate::audio::workers::{self, Pool};
 
 // Bump this whenever the format, or the meaning of a field, changes
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 /// The cached metadata of a song.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CachedTags {
     pub artist: Option<String>,
     pub title: Option<String>,
     pub album: Option<String>,
     pub duration: u64,
     pub uuid: Option<String>,
+    pub cover_uuid: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Entry {
     mtime: u64,
     size: u64,
+    #[serde(flatten)]
     tags: CachedTags,
+}
+
+#[derive(Debug, Deserialize)]
+struct CacheFile {
+    version: u64,
+    songs: HashMap<String, Entry>,
 }
 
 #[derive(Debug, Default)]
@@ -79,10 +95,6 @@ fn cache_path() -> PathBuf {
     path
 }
 
-fn get_string(obj: &Map<String, Value>, key: &str) -> Option<String> {
-    obj.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
-}
-
 impl TagCache {
     pub fn global() -> &'static Mutex<TagCache> {
         static CACHE: OnceLock<Mutex<TagCache>> = OnceLock::new();
@@ -94,63 +106,31 @@ impl TagCache {
         let now = Instant::now();
         let path = cache_path();
 
-        let bytes = match fs::read(&path) {
-            Ok(b) => b,
-            Err(_) => return TagCache::default(),
+        let Ok(bytes) = fs::read(&path) else {
+            return TagCache::default();
         };
 
-        let root: Value = match serde_json::from_slice(&bytes) {
-            Ok(v) => v,
+        let file: CacheFile = match serde_json::from_slice(&bytes) {
+            Ok(f) => f,
             Err(e) => {
                 warn!("Unable to parse the tag cache {:?}: {}", path, e);
                 return TagCache::default();
             }
         };
 
-        if root.get("version").and_then(|v| v.as_u64()) != Some(VERSION) {
+        if file.version != VERSION {
             debug!("Ignoring tag cache with a different version");
             return TagCache::default();
         }
 
-        let mut entries = HashMap::new();
-        if let Some(songs) = root.get("songs").and_then(|v| v.as_object()) {
-            for (uri, value) in songs {
-                let Some(obj) = value.as_object() else {
-                    continue;
-                };
-                let (Some(mtime), Some(size), Some(duration)) = (
-                    obj.get("mtime").and_then(|v| v.as_u64()),
-                    obj.get("size").and_then(|v| v.as_u64()),
-                    obj.get("duration").and_then(|v| v.as_u64()),
-                ) else {
-                    continue;
-                };
-
-                entries.insert(
-                    uri.clone(),
-                    Entry {
-                        mtime,
-                        size,
-                        tags: CachedTags {
-                            artist: get_string(obj, "artist"),
-                            title: get_string(obj, "title"),
-                            album: get_string(obj, "album"),
-                            duration,
-                            uuid: get_string(obj, "uuid"),
-                        },
-                    },
-                );
-            }
-        }
-
         debug!(
             "Loaded {} entries from the tag cache in {} ms",
-            entries.len(),
+            file.songs.len(),
             now.elapsed().as_millis()
         );
 
         TagCache {
-            entries,
+            entries: file.songs,
             modified: false,
         }
     }
@@ -175,64 +155,57 @@ impl TagCache {
         self.modified = true;
     }
 
-    /// Writes the cache to disk, if anything changed.
-    ///
-    /// This is a blocking operation, and is meant to be called from a
-    /// worker thread.
-    pub fn save(&mut self) {
-        if !self.modified {
-            return;
-        }
+    /// Writes the cache to disk on a worker thread, if anything changed.
+    pub fn save() {
+        workers::run(Pool::Serial, || {
+            // Serialize under the lock, but write the file after releasing
+            // it, so that songs can be read in the meantime
+            let bytes = {
+                let mut cache = TagCache::global().lock().unwrap();
+                if !cache.modified {
+                    return;
+                }
 
-        let now = Instant::now();
+                #[derive(Serialize)]
+                struct CacheFileRef<'a> {
+                    version: u64,
+                    songs: &'a HashMap<String, Entry>,
+                }
 
-        let songs: Map<String, Value> = self
-            .entries
-            .iter()
-            .map(|(uri, e)| {
-                (
-                    uri.clone(),
-                    json!({
-                        "mtime": e.mtime,
-                        "size": e.size,
-                        "artist": e.tags.artist,
-                        "title": e.tags.title,
-                        "album": e.tags.album,
-                        "duration": e.tags.duration,
-                        "uuid": e.tags.uuid,
-                    }),
-                )
-            })
-            .collect();
-        let root = json!({ "version": VERSION, "songs": songs });
+                let res = serde_json::to_vec(&CacheFileRef {
+                    version: VERSION,
+                    songs: &cache.entries,
+                });
+                match res {
+                    Ok(bytes) => {
+                        cache.modified = false;
+                        bytes
+                    }
+                    Err(e) => {
+                        warn!("Unable to serialize the tag cache: {}", e);
+                        return;
+                    }
+                }
+            };
 
-        let path = cache_path();
-        let Some(dir) = path.parent() else {
-            return;
-        };
-        glib::mkdir_with_parents(dir, 0o755);
+            let now = Instant::now();
+            let path = cache_path();
+            if let Some(dir) = path.parent() {
+                glib::mkdir_with_parents(dir, 0o755);
+            }
 
-        // Write to a temporary file first, and then move it into place, so
-        // that a crash cannot leave a partially written cache behind
-        let tmp_path = dir.join(format!("tags.json.{}.tmp", glib::random_int()));
-        let res = serde_json::to_vec(&root)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| fs::write(&tmp_path, bytes).map_err(|e| e.to_string()))
-            .and_then(|_| fs::rename(&tmp_path, &path).map_err(|e| e.to_string()));
-
-        match res {
-            Ok(_) => {
-                self.modified = false;
-                debug!(
-                    "Saved {} entries to the tag cache in {} ms",
-                    self.entries.len(),
+            match glib::file_set_contents(&path, &bytes) {
+                Ok(_) => debug!(
+                    "Saved the tag cache ({} bytes) in {} ms",
+                    bytes.len(),
                     now.elapsed().as_millis()
-                );
+                ),
+                Err(e) => {
+                    warn!("Unable to save the tag cache {:?}: {}", path, e);
+                    // Try again next time
+                    TagCache::global().lock().unwrap().modified = true;
+                }
             }
-            Err(e) => {
-                warn!("Unable to save the tag cache {:?}: {}", path, e);
-                let _ = fs::remove_file(&tmp_path);
-            }
-        }
+        });
     }
 }

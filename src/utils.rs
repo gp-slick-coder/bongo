@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use core::cmp::Ordering;
-use std::{path::PathBuf, sync::OnceLock};
+use std::path::PathBuf;
 
 use color_thief::{get_palette, ColorFormat};
 use gtk::{gdk, gio, glib, prelude::*};
 use log::{debug, warn};
 
 use crate::{
-    audio::{Queue, Song},
+    audio::{
+        workers::{self, Pool},
+        Queue, Song,
+    },
     config::APPLICATION_ID,
 };
 
@@ -308,15 +311,8 @@ pub fn store_playlist(queue: &Queue) {
 
     let data = pls.to_data().to_string();
 
-    // Write the file on a worker thread; the pool has a single thread, so
-    // that writes happen in order, and an older playlist never replaces a
-    // newer one
-    static POOL: OnceLock<glib::ThreadPool> = OnceLock::new();
-    let pool = POOL.get_or_init(|| {
-        glib::ThreadPool::exclusive(1).expect("Unable to create the playlist thread pool")
-    });
-
-    let res = pool.push(move || {
+    // Writes happen in order, so an older playlist never replaces a newer one
+    workers::run(Pool::Serial, move || {
         if let Some(dir) = pls_cache.parent() {
             glib::mkdir_with_parents(dir, 0o755);
         }
@@ -326,10 +322,6 @@ pub fn store_playlist(queue: &Queue) {
             Err(e) => debug!("Unable to save current playlist: {e}"),
         }
     });
-
-    if let Err(e) = res {
-        warn!("Unable to schedule saving the playlist: {e}");
-    }
 }
 
 pub fn load_cached_songs() -> Option<Vec<gio::File>> {

@@ -3,10 +3,10 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     fmt::{self, Display, Formatter},
     future::Future,
     path::PathBuf,
-    sync::OnceLock,
     time::Instant,
 };
 
@@ -27,6 +27,7 @@ use crate::{
     audio::{
         cover_cache::{CoverArt, CoverCache},
         tag_cache::{CachedTags, FileStamp, TagCache},
+        workers::{self, Pool},
     },
     i18n::i18n,
     utils,
@@ -81,10 +82,6 @@ impl SongData {
         self.cover_art.as_ref().and_then(|c| c.palette())
     }
 
-    pub fn from_uri(uri: &str) -> Self {
-        Self::load(uri).unwrap_or_default()
-    }
-
     /// Reads the song's metadata, without the cover art.
     ///
     /// This is a blocking operation, and can be called from any thread.
@@ -118,7 +115,7 @@ impl SongData {
                     title: tags.title,
                     album: tags.album,
                     cover_art: None,
-                    cover_uuid: None,
+                    cover_uuid: tags.cover_uuid,
                     uuid: tags.uuid,
                     duration: tags.duration,
                     file,
@@ -129,7 +126,7 @@ impl SongData {
         // We skip the cover art here: decoding it is by far the most
         // expensive part of loading a song, and embedded pictures can be
         // several megabytes each. The cover is loaded on demand instead,
-        // see Song::ensure_cover()
+        // see Song::request_cover()
         let file_probe = match Probe::open(&path) {
             Ok(p) => p.options(ParseOptions::new().read_cover_art(false)),
             Err(e) => {
@@ -152,14 +149,19 @@ impl SongData {
             }
         };
 
+        // The cover UUID is computed from the same tag as the metadata, so
+        // that the cover can be found in the cache without reading the
+        // file again
         let mut artist = None;
         let mut title = None;
         let mut album = None;
+        let mut cover_uuid = None;
         if let Some(tag) = tagged_file.primary_tag() {
             debug!("Found primary tag");
             artist = Some(tag.get_strings(ItemKey::TrackArtist).join(", "));
             title = tag.title().map(|s| s.to_string());
             album = tag.album().map(|s| s.to_string());
+            cover_uuid = Some(CoverCache::cover_uuid(&path, tag));
         } else {
             warn!("Unable to load primary tag for: {}", uri);
             for tag in tagged_file.tags() {
@@ -167,6 +169,7 @@ impl SongData {
                 artist = Some(tag.get_strings(ItemKey::TrackArtist).join(", "));
                 title = tag.title().map(|s| s.to_string());
                 album = tag.album().map(|s| s.to_string());
+                cover_uuid = Some(CoverCache::cover_uuid(&path, tag));
 
                 if artist.is_some() && title.is_some() {
                     break;
@@ -212,6 +215,7 @@ impl SongData {
                     album: album.clone(),
                     duration,
                     uuid: uuid.clone(),
+                    cover_uuid: cover_uuid.clone(),
                 },
             );
         }
@@ -228,7 +232,7 @@ impl SongData {
             title,
             album,
             cover_art: None,
-            cover_uuid: None,
+            cover_uuid,
             uuid,
             duration,
             file,
@@ -266,7 +270,6 @@ mod imp {
     pub struct Song {
         pub data: RefCell<SongData>,
         pub cover_requested: Cell<bool>,
-        pub cover_cache_requested: Cell<bool>,
         pub playing: Cell<bool>,
         pub selected: Cell<bool>,
     }
@@ -281,7 +284,7 @@ mod imp {
         fn properties() -> &'static [ParamSpec] {
             static PROPERTIES: Lazy<Vec<ParamSpec>> = Lazy::new(|| {
                 vec![
-                    ParamSpecString::builder("uri").construct_only().build(),
+                    ParamSpecString::builder("uri").read_only().build(),
                     ParamSpecString::builder("artist").read_only().build(),
                     ParamSpecString::builder("title").read_only().build(),
                     ParamSpecString::builder("album").read_only().build(),
@@ -298,17 +301,6 @@ mod imp {
 
         fn set_property(&self, _id: usize, value: &Value, pspec: &ParamSpec) {
             match pspec.name() {
-                "uri" => {
-                    let obj = self.obj();
-                    if let Ok(p) = value.get::<&str>() {
-                        self.data.replace(SongData::from_uri(p));
-                        obj.notify("artist");
-                        obj.notify("title");
-                        obj.notify("album");
-                        obj.notify("duration");
-                        obj.notify("cover");
-                    }
-                }
                 "playing" => {
                     let p = value.get::<bool>().expect("Value must be a boolean");
                     self.playing.set(p);
@@ -338,34 +330,10 @@ mod imp {
     }
 }
 
-/// The thread pool used to read song metadata.
-///
-/// Reading tags is mostly waiting on I/O, which can be slow on network
-/// file systems, so we read many files at the same time.
-fn song_thread_pool() -> &'static glib::ThreadPool {
-    static POOL: OnceLock<glib::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let n_threads = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .clamp(4, 16) as u32;
-        glib::ThreadPool::shared(Some(n_threads)).expect("Unable to create song thread pool")
-    })
-}
-
-/// The thread pool used to load cover art.
-///
-/// Decoding large covers needs a lot of memory, so we limit the number
-/// of covers we load at the same time.
-fn cover_thread_pool() -> &'static glib::ThreadPool {
-    static POOL: OnceLock<glib::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let n_threads = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(2)
-            .clamp(1, 4) as u32;
-        glib::ThreadPool::shared(Some(n_threads)).expect("Unable to create cover thread pool")
-    })
+thread_local! {
+    // The songs waiting for a cover that is being loaded, by cover UUID
+    static PENDING_COVERS: RefCell<HashMap<String, Vec<glib::WeakRef<Song>>>> =
+        RefCell::new(HashMap::new());
 }
 
 glib::wrapper! {
@@ -373,10 +341,6 @@ glib::wrapper! {
 }
 
 impl Song {
-    pub fn new(uri: &str) -> Self {
-        glib::Object::builder::<Self>().property("uri", uri).build()
-    }
-
     fn from_data(data: SongData) -> Self {
         let song = Self::empty();
         song.imp().data.replace(data);
@@ -389,45 +353,24 @@ impl Song {
     /// parallel; the returned future resolves on the calling thread's main
     /// context, with `None` if the file is not a song we can read.
     pub fn load_async(uri: String) -> impl Future<Output = Option<Song>> {
-        let task = song_thread_pool().push_future(move || SongData::load(&uri));
+        let task = workers::spawn(Pool::Songs, move || SongData::load(&uri));
 
-        async move {
-            match task {
-                Ok(task) => match task.await {
-                    Ok(data) => data.map(Song::from_data),
-                    Err(_) => {
-                        warn!("Song loading task panicked");
-                        None
-                    }
-                },
-                Err(e) => {
-                    warn!("Unable to schedule song loading: {}", e);
-                    None
-                }
-            }
-        }
+        async move { task.await.flatten().map(Song::from_data) }
     }
 
     /// Writes the song metadata cache to disk, on a worker thread.
     pub fn save_tag_cache() {
-        if let Err(e) = song_thread_pool().push(|| TagCache::global().lock().unwrap().save()) {
-            warn!("Unable to schedule saving the tag cache: {}", e);
-        }
-    }
-
-    pub fn from_uri(uri: &str) -> Result<Song, &'static str> {
-        let res = Song::new(uri);
-        if res.equals(&Song::default()) {
-            Err("Invalid song")
-        } else {
-            Ok(res)
-        }
+        TagCache::save();
     }
 
     pub fn empty() -> Self {
         glib::Object::new()
     }
 
+    /// Whether two songs are the same song.
+    ///
+    /// Songs are equal if they have the same UUID or, if either has no
+    /// UUID, the same URI. [`SongKeys`] must follow the same rules.
     pub fn equals(&self, other: &Self) -> bool {
         if self.uuid().is_some() && other.uuid().is_some() {
             self.uuid() == other.uuid()
@@ -465,68 +408,78 @@ impl Song {
     /// already been loaded or requested.
     ///
     /// The cover is not loaded when the song is created, as it is the most
-    /// expensive part of reading a song. Once loaded, the `cover` property
-    /// is notified.
-    fn ensure_cover(&self) {
+    /// expensive part of reading a song; whoever shows the cover asks for
+    /// it. Once loaded, the `cover` property is notified. Songs sharing the
+    /// same cover (e.g. the tracks of an album) share a single load.
+    pub fn request_cover(&self) {
         let imp = self.imp();
         if imp.cover_requested.replace(true) {
             return;
         }
 
-        let path = {
+        let (path, uuid) = {
             let data = imp.data.borrow();
-            // Songs without a UUID are either empty or invalid
-            if data.uuid().is_none() || data.cover_art.is_some() {
+            if data.cover_art.is_some() {
                 return;
             }
-            match data.file().path() {
-                Some(p) => p,
-                None => return,
+            match (data.file().path(), data.cover_uuid()) {
+                (Some(p), Some(u)) => (p, u.to_string()),
+                _ => return,
             }
         };
 
-        let pool = cover_thread_pool();
-        let task = match pool.push_future(move || CoverCache::load_for_path(&path)) {
-            Ok(task) => task,
-            Err(e) => {
-                warn!("Unable to schedule cover loading: {}", e);
-                return;
+        // The cover may already be loaded for another song
+        let loaded = CoverCache::global().lock().unwrap().lookup_loaded(&uuid);
+        if let Some(cover) = loaded {
+            if let Some(cover) = cover {
+                self.set_cover_art(cover);
             }
-        };
+            return;
+        }
 
-        let song = self.downgrade();
+        // The cover may be loading for another song already
+        let first = PENDING_COVERS.with_borrow_mut(|pending| {
+            let waiting = pending.entry(uuid.clone()).or_default();
+            waiting.push(self.downgrade());
+            waiting.len() == 1
+        });
+        if !first {
+            return;
+        }
+
+        let task = workers::spawn(Pool::Covers, {
+            let uuid = uuid.clone();
+            move || CoverCache::load_for_path(&path, &uuid)
+        });
+
         glib::spawn_future_local(async move {
-            let res = match task.await {
-                Ok(res) => res,
-                Err(_) => {
-                    warn!("Cover loading task panicked");
-                    return;
-                }
-            };
+            let cover = task.await.flatten();
+            let waiting = PENDING_COVERS
+                .with_borrow_mut(|pending| pending.remove(&uuid))
+                .unwrap_or_default();
 
-            if let (Some(song), Some((cover_art, cover_uuid))) = (song.upgrade(), res) {
-                {
-                    let mut data = song.imp().data.borrow_mut();
-                    data.cover_art = Some(cover_art);
-                    data.cover_uuid = Some(cover_uuid);
+            if let Some(cover) = cover {
+                for song in waiting.iter().filter_map(|s| s.upgrade()) {
+                    song.set_cover_art(cover.clone());
                 }
-                song.notify("cover");
             }
         });
     }
 
+    fn set_cover_art(&self, cover: CoverArt) {
+        self.imp().data.borrow_mut().cover_art = Some(cover);
+        self.notify("cover");
+    }
+
     pub fn cover_texture(&self) -> Option<gdk::Texture> {
-        self.ensure_cover();
         self.imp().data.borrow().cover_texture().cloned()
     }
 
     pub fn cover_color(&self) -> Option<gdk::RGBA> {
-        self.ensure_cover();
         self.imp().data.borrow().cover_palette().map(|p| p[0])
     }
 
     pub fn cover_palette(&self) -> Option<Vec<gdk::RGBA>> {
-        self.ensure_cover();
         self.imp().data.borrow().cover_palette().cloned()
     }
 
@@ -534,47 +487,40 @@ impl Song {
         self.imp().data.borrow().cover_uuid().map(|s| s.to_string())
     }
 
-    /// Returns the path of a cached copy of the cover art.
+    /// Returns the path of the cached copy of the cover art, if it exists.
     ///
-    /// The copy is only created when it is first asked for, on a worker
-    /// thread; until it exists this returns `None`, and the `cover`
-    /// property is notified once it has been written.
+    /// See [`Song::cache_cover`] to create it.
     pub fn cover_cache(&self) -> Option<PathBuf> {
-        self.ensure_cover();
+        let path = utils::cover_cache_path(self.imp().data.borrow().cover_uuid()?);
+        path.exists().then_some(path)
+    }
 
-        let (uuid, texture) = {
-            let data = self.imp().data.borrow();
-            let cover = data.cover_art.as_ref()?;
-            (cover.uuid().to_string(), cover.texture().clone())
-        };
+    /// Writes a copy of the cover art into the cache directory, on a
+    /// worker thread, so that it can be referenced by URI.
+    ///
+    /// Resolves to the path of the copy, or `None` if the cover art is not
+    /// loaded, or the copy could not be written.
+    pub fn cache_cover(&self) -> impl Future<Output = Option<PathBuf>> {
+        let cover = self
+            .imp()
+            .data
+            .borrow()
+            .cover_art
+            .as_ref()
+            .map(|c| (c.uuid().to_string(), c.texture().clone()));
 
-        let path = utils::cover_cache_path(&uuid);
-        if path.exists() {
-            return Some(path);
-        }
-
-        if self.imp().cover_cache_requested.replace(true) {
-            return None;
-        }
-
-        let task = match cover_thread_pool()
-            .push_future(move || utils::cache_cover_art(&uuid, &texture))
-        {
-            Ok(task) => task,
-            Err(e) => {
-                warn!("Unable to schedule cover caching: {}", e);
-                return None;
-            }
-        };
-
-        let song = self.downgrade();
-        glib::spawn_future_local(async move {
-            if let (Some(song), Ok(Some(_))) = (song.upgrade(), task.await) {
-                song.notify("cover");
-            }
+        let task = cover.map(|(uuid, texture)| {
+            workers::spawn(Pool::Covers, move || {
+                utils::cache_cover_art(&uuid, &texture)
+            })
         });
 
-        None
+        async move {
+            match task {
+                Some(task) => task.await.flatten(),
+                None => None,
+            }
+        }
     }
 
     pub fn duration(&self) -> u64 {
@@ -632,5 +578,40 @@ impl Display for Song {
             self.artist(),
             self.title()
         )
+    }
+}
+
+/// The keys of a set of songs, to check many songs for duplicates without
+/// going through the whole set each time.
+///
+/// This follows the same rules as [`Song::equals`].
+#[derive(Debug, Default)]
+pub struct SongKeys {
+    uuids: HashSet<String>,
+    uris: HashSet<String>,
+    uris_without_uuid: HashSet<String>,
+}
+
+impl SongKeys {
+    pub fn insert(&mut self, song: &Song) {
+        let uri = song.uri();
+        match song.uuid() {
+            Some(uuid) => {
+                self.uuids.insert(uuid);
+            }
+            None => {
+                self.uris_without_uuid.insert(uri.clone());
+            }
+        }
+        self.uris.insert(uri);
+    }
+
+    /// Whether the set contains a song equal to `song`.
+    pub fn contains(&self, song: &Song) -> bool {
+        let uri = song.uri();
+        match song.uuid() {
+            Some(uuid) => self.uuids.contains(&uuid) || self.uris_without_uuid.contains(&uri),
+            None => self.uris.contains(&uri),
+        }
     }
 }

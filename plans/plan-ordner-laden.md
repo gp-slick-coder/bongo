@@ -261,3 +261,44 @@ Bei jedem Schritt prüfen:
 - MPRIS zeigt das Cover (nutzt die Cache-Datei in `~/.cache/amberol/covers`)
 - Duplikat-Erkennung funktioniert weiter. **Achtung:** Die UUID hängt heute nicht
   am Cover, das muss so bleiben.
+
+## Nacharbeit nach externem Code-Review
+
+**Status: umgesetzt (noch nicht committet).**
+
+| Punkt | Änderung |
+|---|---|
+| 1. `cover` hatte zwei Bedeutungen | `cover` wird nur noch gemeldet, wenn sich die Textur ändert. MPRIS schreibt die PNG-Kopie selbst über `Song::cache_cover()` (Future) und aktualisiert danach seine Metadaten, wenn der Titel noch aktuell ist. |
+| 2. Cover-Datei doppelt gelesen | Die Cover-ID wird beim Tag-Lesen berechnet und im Tag-Cache gespeichert (Format-Version 2). `Song::request_cover` sieht zuerst im `CoverCache` nach und liest die Datei nur, wenn das Cover noch nicht geladen ist. „Kein Cover“ wird ebenfalls gemerkt. |
+| 3. unterschiedliche Tag-Wahl | Gelöst durch 2: Die Cover-ID kommt aus demselben Tag wie die Metadaten. |
+| 4. alter synchroner Code | `Song::new`, `Song::from_uri`, `SongData::from_uri` und der Setter für `uri` sind entfernt. `uri` ist nur noch lesbar. |
+| 5. drei Arten von Hintergrundarbeit | Neues Modul `audio::workers` mit den Pools `Songs`, `Covers` und `Serial` sowie `spawn()` / `run()`. Alle Stellen nutzen es. |
+| 6. Cover-Beobachtung doppelt | MPRIS hängt nicht mehr direkt am `Song`. Der Player leitet `cover` von `PlayerState` über das neue `Controller::set_cover` weiter. |
+| 7. überlappendes Hinzufügen | `set_queue_loading(true)` sperrt die Aktionen und zeigt den Fortschritt schon vor dem Durchsuchen der Ordner. Der Fortschrittsbalken verschwindet jetzt auch, wenn nichts hinzugefügt wurde. |
+| 8. Getter startet Arbeit | Getter sind ohne Nebenwirkung. Cover werden explizit mit `request_cover()` angefordert, von `QueueRow` und von `PlayerState::set_current_song`. |
+
+Kleinere Punkte:
+- Der Doc-Kommentar von `load_for_path` ist korrigiert.
+- `TagCache::save` serialisiert unter der Sperre und schreibt danach ohne sie.
+- Der Tag-Cache nutzt `serde`-Derive statt handgeschriebenem JSON. `serde` steht
+  jetzt direkt in `Cargo.toml`, war aber schon über andere Abhängigkeiten
+  im Lockfile.
+- Doppeltes Dekodieren desselben Covers verhindert eine Warteliste pro
+  Cover-ID (`PENDING_COVERS`). Beim Ordner-Cover erklärt ein Kommentar, warum
+  das doppelte Nachsehen harmlos ist.
+- `SongKeys` liegt jetzt neben `Song::equals`, beide verweisen aufeinander.
+- Dass der Tag-Cache nur wächst, ist im Modul dokumentiert, mit Begründung:
+  Prüfen, ob Dateien noch existieren, würde über sshfs pro Datei einen
+  Netzwerkzugriff kosten und bei nicht eingehängtem Laufwerk alles löschen.
+- `subprojects/.wraplock` steht in `.gitignore`.
+
+Gemessen (Debug-Build):
+- Testordner (77 Titel): 159 ms beim ersten Laden, 4 ms aus dem Tag-Cache.
+  MPRIS liefert `artUrl`, und es wird nur eine PNG-Datei geschrieben.
+- Album-Ordner `VA 2014/old cd rip` (228 Titel): Dateien, die samt Bildern
+  geöffnet werden, gehen von 205 auf 167 zurück. Jedes Cover wird jetzt genau
+  einmal gelesen.
+
+Offen, und deine Entscheidung: `development.md` und `plans/` sind persönliche
+Notizen. Für einen Merge-Request nach upstream gehören sie auf einen eigenen
+Branch ohne diese Dateien.

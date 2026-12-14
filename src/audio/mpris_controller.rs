@@ -20,8 +20,7 @@ use crate::{
 #[derive(Debug)]
 pub struct MprisController {
     mpris: Rc<OnceCell<Player>>,
-    song: RefCell<Option<Song>>,
-    cover_handler: RefCell<Option<glib::SignalHandlerId>>,
+    song: Rc<RefCell<Option<Song>>>,
     volume: RefCell<f64>,
 }
 
@@ -62,20 +61,21 @@ impl MprisController {
 
         Self {
             mpris,
-            song: RefCell::new(None),
-            cover_handler: RefCell::new(None),
+            song: Rc::new(RefCell::new(None)),
             volume: RefCell::new(1.0),
         }
     }
 
     fn update_metadata(&self) {
-        if let Some(song) = &*self.song.borrow() {
-            update_metadata(&self.mpris, song);
-        }
+        update_metadata(&self.mpris, &self.song);
     }
 }
 
-fn update_metadata(mpris: &Rc<OnceCell<Player>>, song: &Song) {
+fn update_metadata(mpris: &Rc<OnceCell<Player>>, current_song: &Rc<RefCell<Option<Song>>>) {
+    let Some(song) = current_song.borrow().clone() else {
+        return;
+    };
+
     let mut metadata = Metadata::new();
 
     metadata.set_artist(Some(vec![song.artist()]));
@@ -89,17 +89,23 @@ fn update_metadata(mpris: &Rc<OnceCell<Player>>, song: &Song) {
     // the cover art, instead of requiring this ridiculous
     // charade
     if let Some(cache) = song.cover_cache() {
-        let file = gio::File::for_path(cache);
-        match file.query_info(
-            "standard::type",
-            gio::FileQueryInfoFlags::NONE,
-            gio::Cancellable::NONE,
-        ) {
-            Ok(info) if info.file_type() == gio::FileType::Regular => {
-                metadata.set_art_url(Some(file.uri()));
+        metadata.set_art_url(Some(gio::File::for_path(cache).uri()));
+    } else if song.cover_texture().is_some() {
+        // The copy is only written for the songs MPRIS shows; once it
+        // exists, we update the metadata again, unless the song changed
+        let task = song.cache_cover();
+        glib::spawn_future_local(clone!(
+            #[weak]
+            mpris,
+            #[weak]
+            current_song,
+            async move {
+                let is_current = |s: &Option<Song>| s.as_ref() == Some(&song);
+                if task.await.is_some() && is_current(&current_song.borrow()) {
+                    update_metadata(&mpris, &current_song);
+                }
             }
-            _ => metadata.set_art_url(None::<String>),
-        }
+        ));
     }
 
     glib::spawn_future_local(clone!(
@@ -140,28 +146,16 @@ impl Controller for MprisController {
     }
 
     fn set_song(&self, song: &Song) {
-        if let Some(handler) = self.cover_handler.take() {
-            if let Some(old_song) = &*self.song.borrow() {
-                old_song.disconnect(handler);
-            }
-        }
-
-        // The cover art is loaded in the background, so we update the
-        // metadata again once it becomes available
-        let handler = song.connect_notify_local(
-            Some("cover"),
-            clone!(
-                #[weak(rename_to = mpris)]
-                self.mpris,
-                move |song, _| {
-                    update_metadata(&mpris, song);
-                }
-            ),
-        );
-        self.cover_handler.replace(Some(handler));
-
         self.song.replace(Some(song.clone()));
         self.update_metadata();
+    }
+
+    fn set_cover(&self, song: &Song) {
+        // The cover art is loaded in the background, so it may only
+        // become available after the song was set
+        if self.song.borrow().as_ref() == Some(song) {
+            self.update_metadata();
+        }
     }
 
     fn set_position(&self, position: u64, notify: bool) {

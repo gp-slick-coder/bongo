@@ -5,3 +5,5 @@ src/config.rs
 target
 
 subprojects/blueprint-compiler
+
+subprojects/.wraplock

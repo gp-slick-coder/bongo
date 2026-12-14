@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::Instant,
@@ -44,6 +44,8 @@ impl CoverArt {
 #[derive(Debug)]
 pub struct CoverCache {
     entries: HashMap<String, CoverArt>,
+    // The UUIDs of covers we tried to load, and found no cover art for
+    missing: HashSet<String>,
     // The external cover file found in each folder, if any
     folders: HashMap<PathBuf, Option<PathBuf>>,
 }
@@ -61,6 +63,7 @@ impl CoverCache {
     fn new() -> Self {
         CoverCache {
             entries: HashMap::new(),
+            missing: HashSet::new(),
             folders: HashMap::new(),
         }
     }
@@ -69,15 +72,15 @@ impl CoverCache {
         self.entries.entry(uuid.to_string()).or_insert(cover)
     }
 
-    fn lookup(&self, uuid: &String) -> Option<&CoverArt> {
-        self.entries.get(uuid)
-    }
-
     /// Looks for a cover file (e.g. `cover.jpg`) in `folder`.
     ///
     /// The result is remembered for each folder, so that we only look
     /// once, instead of once per song; this matters on network file
     /// systems, where every lookup is a round trip.
+    ///
+    /// Two threads may look at the same folder at the same time, before
+    /// either has stored its result; this only costs a few lookups, and
+    /// both find the same file.
     fn find_folder_cover(folder: &Path) -> Option<PathBuf> {
         if let Some(res) = CoverCache::global().lock().unwrap().folders.get(folder) {
             return res.clone();
@@ -153,7 +156,7 @@ impl CoverCache {
     /// We use the album and artist to ensure we share the same cover data
     /// for every track in the album; if we don't have an album, we use the
     /// file name.
-    fn cover_uuid(path: &Path, tag: &lofty::tag::Tag) -> String {
+    pub fn cover_uuid(path: &Path, tag: &lofty::tag::Tag) -> String {
         let mut album_artist = None;
         let mut track_artist = None;
         let mut album = None;
@@ -194,15 +197,58 @@ impl CoverCache {
         format!("{:x}", hasher.finalize())
     }
 
-    /// Loads the cover art for the song at `path`.
+    /// Returns the cover art with the given UUID, if it was loaded already.
     ///
-    /// This is a blocking operation: it reads the file's tags, including
-    /// the embedded pictures, decodes the cover, computes its palette, and
-    /// writes the cached copy used by MPRIS. It is meant to be called from
-    /// a worker thread, and only takes the global cache lock briefly.
-    pub fn load_for_path(path: &Path) -> Option<(CoverArt, String)> {
+    /// The outer `Option` is `None` if the cover was never loaded; the inner
+    /// one is `None` if we know that there is no cover art.
+    pub fn lookup_loaded(&self, uuid: &str) -> Option<Option<CoverArt>> {
+        if let Some(c) = self.entries.get(uuid) {
+            Some(Some(c.clone()))
+        } else if self.missing.contains(uuid) {
+            Some(None)
+        } else {
+            None
+        }
+    }
+
+    /// Loads the cover art with the given UUID from the song at `path`.
+    ///
+    /// The UUID is computed when reading the song's metadata, see
+    /// [`CoverCache::cover_uuid`]. This is a blocking operation: it reads
+    /// the file's tags, including the embedded pictures, and decodes the
+    /// cover. It is meant to be called from a worker thread, and only takes
+    /// the global cache lock briefly.
+    ///
+    /// The color palette and the cached copy used by MPRIS are created
+    /// later, only for the songs that need them.
+    pub fn load_for_path(path: &Path, uuid: &str) -> Option<CoverArt> {
         let now = Instant::now();
 
+        let res = Self::read_cover_texture(path).map(|texture| CoverArt {
+            texture,
+            uuid: uuid.to_string(),
+            palette: Arc::default(),
+        });
+
+        let mut cache = CoverCache::global().lock().unwrap();
+        let res = match res {
+            Some(cover) => Some(cache.add_entry(uuid, cover).clone()),
+            None => {
+                cache.missing.insert(uuid.to_string());
+                None
+            }
+        };
+
+        debug!(
+            "Cover for {:?} loading time: {} ms",
+            path,
+            now.elapsed().as_millis()
+        );
+
+        res
+    }
+
+    fn read_cover_texture(path: &Path) -> Option<gdk::Texture> {
         let probe = match Probe::open(path) {
             Ok(p) => p,
             Err(e) => {
@@ -235,45 +281,15 @@ impl CoverCache {
                 .or_else(|| tagged_file.first_tag())
         })?;
 
-        let uuid = Self::cover_uuid(path, tag);
+        let cover_art = Self::load_cover_art(tag, path.parent())?;
+        let cover_pixbuf = utils::load_cover_texture(&cover_art)?;
 
-        if let Some(c) = CoverCache::global().lock().unwrap().lookup(&uuid) {
-            debug!("Found cover for UUID '{}'", &uuid);
-            return Some((c.clone(), uuid));
-        }
-
-        debug!("Loading cover art for UUID: {}", &uuid);
-
-        let cover_art = Self::load_cover_art(tag, path.parent());
-
-        // The pixel buffer for the cover art
-        let cover_pixbuf = cover_art.as_ref().and_then(utils::load_cover_texture)?;
-
-        // The texture we draw on screen; the palette and the cache file
-        // used by MPRIS are only created when needed
-        let res = CoverArt {
-            texture: gdk::Texture::for_pixbuf(&cover_pixbuf),
-            uuid: uuid.clone(),
-            palette: Arc::default(),
-        };
-
-        let res = CoverCache::global()
-            .lock()
-            .unwrap()
-            .add_entry(&uuid, res)
-            .clone();
-
-        debug!(
-            "Cover for {:?} loading time: {} ms",
-            path,
-            now.elapsed().as_millis()
-        );
-
-        Some((res, uuid))
+        Some(gdk::Texture::for_pixbuf(&cover_pixbuf))
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.missing.clear();
         self.folders.clear();
     }
 }

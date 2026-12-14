@@ -9,7 +9,7 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use glib::clone;
-use gtk::glib;
+use gtk::{glib, prelude::*};
 use log::{debug, error};
 
 use crate::{
@@ -156,6 +156,18 @@ impl AudioPlayer {
         });
 
         res.clone().setup_channel();
+
+        // The cover art is loaded in the background, so it can change
+        // after the current song was set
+        let this = Rc::downgrade(&res);
+        res.state
+            .connect_notify_local(Some("cover"), move |state, _| {
+                if let (Some(this), Some(song)) = (this.upgrade(), state.current_song()) {
+                    for c in &this.controllers {
+                        c.set_cover(&song);
+                    }
+                }
+            });
 
         res
     }

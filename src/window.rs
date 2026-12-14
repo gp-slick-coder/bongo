@@ -12,10 +12,13 @@ use std::{
 use adw::subclass::prelude::*;
 use glib::{clone, closure_local};
 use gtk::{gdk, gio, glib, prelude::*, CompositeTemplate};
-use log::{debug, warn};
+use log::debug;
 
 use crate::{
-    audio::{AudioPlayer, RepeatMode, ReplayGainMode, Song},
+    audio::{
+        workers::{self, Pool},
+        AudioPlayer, RepeatMode, ReplayGainMode, Song,
+    },
     config::APPLICATION_ID,
     drag_overlay::DragOverlay,
     i18n::{i18n, i18n_k, ni18n_f, ni18n_k},
@@ -507,21 +510,30 @@ impl Window {
         }
     }
 
+    /// Disables the actions on the queue while songs are being added, and
+    /// shows the loading progress; loading is "atomic".
+    fn set_queue_loading(&self, loading: bool) {
+        self.action_set_enabled("queue.add-song", !loading);
+        self.action_set_enabled("queue.add-folder", !loading);
+        self.action_set_enabled("queue.clear", !loading);
+
+        if loading {
+            self.imp().playlist_view.begin_loading();
+        } else {
+            self.imp().playlist_view.end_loading();
+        }
+    }
+
     fn queue_songs(&self, queue: Vec<gio::File>) {
         if queue.is_empty() {
+            self.set_queue_loading(false);
             self.add_toast(i18n("No available song found"));
             return;
         }
 
         self.switch_mode(WindowMode::MainView);
-
-        // Disable actions on the queue; loading is "atomic"
-        self.action_set_enabled("queue.add-song", false);
-        self.action_set_enabled("queue.add-folder", false);
-        self.action_set_enabled("queue.clear", false);
-
         self.set_playlist_visible(true);
-        self.imp().playlist_view.begin_loading();
+        self.set_queue_loading(true);
 
         // Begin the trace
         let now = Instant::now();
@@ -565,10 +577,7 @@ impl Window {
                 // Remember the metadata we read, for the next time
                 Song::save_tag_cache();
 
-                // Re-enable the actions
-                win.action_set_enabled("queue.add-song", true);
-                win.action_set_enabled("queue.add-folder", true);
-                win.action_set_enabled("queue.clear", true);
+                win.set_queue_loading(false);
 
                 if songs.is_empty() {
                     if duplicates == 0 {
@@ -577,8 +586,6 @@ impl Window {
                 } else if let Some(player) = win.player() {
                     let queue = player.queue();
                     let was_empty = queue.is_empty();
-
-                    win.imp().playlist_view.end_loading();
 
                     // Bulk add to avoid hammering the UI with list model updates
                     queue.add_songs(&songs);
@@ -633,17 +640,19 @@ impl Window {
             .filter_map(|pos| model.item(pos).and_downcast::<gio::File>())
             .collect();
 
+        // Disable the actions on the queue right away, so that nothing else
+        // changes the queue while we look for songs
+        self.set_queue_loading(true);
+
         // Checking the files and walking through folders can block for a
         // long time, especially on network file systems, so we do it on a
         // worker thread
+        let task = workers::spawn(Pool::Songs, move || utils::collect_audio_files(files));
         glib::spawn_future_local(clone!(
             #[weak(rename_to = win)]
             self,
             async move {
-                match gio::spawn_blocking(move || utils::collect_audio_files(files)).await {
-                    Ok(queue) => win.queue_songs(queue),
-                    Err(_) => warn!("Unable to collect the files to add"),
-                }
+                win.queue_songs(task.await.unwrap_or_default());
             }
         ));
     }
