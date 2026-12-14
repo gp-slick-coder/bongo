@@ -4,10 +4,10 @@
          xmlns:gnome="http://api.gnome.org/doap-extensions#"
          xmlns="http://usefulinc.com/ns/doap#">
 
-  <name xml:lang="en">Amberol</name>
+  <name xml:lang="en">Bongo</name>
   <shortdesc xml:lang="en">Plays music, and nothing else</shortdesc>
-  <homepage rdf:resource="https://apps.gnome.org/Amberol/" />
-  <bug-database rdf:resource="https://gitlab.gnome.org/World/amberol/-/issues/"/>
+  <homepage rdf:resource="https://github.com/gp-slick-coder/bongo" />
+  <bug-database rdf:resource="https://github.com/gp-slick-coder/bongo/issues"/>
 
   <programming-language>Rust</programming-language>
   <platform>GTK 4</platform>

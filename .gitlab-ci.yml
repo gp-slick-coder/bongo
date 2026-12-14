@@ -14,10 +14,10 @@ stages:
 flatpak:
   extends: ".flatpak"
   variables:
-    APP_ID: "io.bassi.Amberol.Devel"
-    BUNDLE: "io.bassi.Amberol.Devel.flatpak"
-    FLATPAK_MODULE: "amberol"
-    MANIFEST_PATH: "io.bassi.Amberol.json"
+    APP_ID: "io.github.gp_slick_coder.Bongo.Devel"
+    BUNDLE: "io.github.gp_slick_coder.Bongo.Devel.flatpak"
+    FLATPAK_MODULE: "bongo"
+    MANIFEST_PATH: "io.github.gp_slick_coder.Bongo.json"
     RUNTIME_REPO: "https://nightly.gnome.org/gnome-nightly.flatpakrepo"
 
 rust-fmt:

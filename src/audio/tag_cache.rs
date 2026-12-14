@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026  Amberol contributors
+// SPDX-FileCopyrightText: 2026  Bongo contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A persistent cache of song metadata.
@@ -90,7 +90,7 @@ impl FileStamp {
 
 fn cache_path() -> PathBuf {
     let mut path = glib::user_cache_dir();
-    path.push("amberol");
+    path.push("bongo");
     path.push("tags.json");
     path
 }

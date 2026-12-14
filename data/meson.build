@@ -5,8 +5,8 @@ desktop_data = configuration_data()
 desktop_data.set('APPLICATION_ID', application_id)
 desktop_file = i18n.merge_file(
   input: configure_file(
-    input: 'io.bassi.Amberol.desktop.in.in',
-    output: 'io.bassi.Amberol.desktop.in',
+    input: 'io.github.gp_slick_coder.Bongo.desktop.in.in',
+    output: 'io.github.gp_slick_coder.Bongo.desktop.in',
     configuration: desktop_data,
   ),
   output: '@0@.desktop'.format(application_id),
@@ -29,8 +29,8 @@ appstream_data = configuration_data()
 appstream_data.set('APPLICATION_ID', application_id)
 appstream_file = i18n.merge_file(
   input: configure_file(
-    input: 'io.bassi.Amberol.metainfo.xml.in.in',
-    output: 'io.bassi.Amberol.metainfo.xml.in',
+    input: 'io.github.gp_slick_coder.Bongo.metainfo.xml.in.in',
+    output: 'io.github.gp_slick_coder.Bongo.metainfo.xml.in',
     configuration: appstream_data,
   ),
   output: '@0@.metainfo.xml'.format(application_id),
@@ -48,12 +48,14 @@ if appstreamcli.found()
  )
 endif
 
-install_data('io.bassi.Amberol.gschema.xml',
+install_data('io.github.gp_slick_coder.Bongo.gschema.xml',
   install_dir: get_option('datadir') / 'glib-2.0/schemas',
 )
 
 # Compile schemas locally, so we can run uninstalled under a devenv
-gnome.compile_schemas()
+gnome.compile_schemas(
+  depend_files: files('io.github.gp_slick_coder.Bongo.gschema.xml'),
+)
 
 compile_schemas = find_program('glib-compile-schemas', required: false)
 if compile_schemas.found()
@@ -68,7 +70,7 @@ service_conf = configuration_data()
 service_conf.set('application_id', application_id)
 service_conf.set('bindir', get_option('prefix') / get_option('bindir'))
 configure_file(
-  input: 'io.bassi.Amberol.service.in',
+  input: 'io.github.gp_slick_coder.Bongo.service.in',
   output: '@0@.service'.format(application_id),
   configuration: service_conf,
   install: true,

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 [package]
-name = "amberol"
+name = "bongo"
 authors = ["Emmanuele Bassi <ebassi@gnome.org>"]
 version = "0.1.0"
 edition = "2018"

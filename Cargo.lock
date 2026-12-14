@@ -18,35 +18,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "amberol"
-version = "0.1.0"
-dependencies = [
- "ashpd",
- "async-channel",
- "color-thief",
- "futures",
- "fuzzy-matcher",
- "gdk-pixbuf",
- "gettext-rs",
- "gstreamer",
- "gstreamer-audio",
- "gstreamer-play",
- "gtk4",
- "itertools 0.14.0",
- "libadwaita",
- "lofty",
- "log",
- "mpris-server",
- "once_cell",
- "pretty_env_logger",
- "rand 0.10.2",
- "regex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "ashpd"
 version = "0.13.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -256,6 +227,35 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "bongo"
+version = "0.1.0"
+dependencies = [
+ "ashpd",
+ "async-channel",
+ "color-thief",
+ "futures",
+ "fuzzy-matcher",
+ "gdk-pixbuf",
+ "gettext-rs",
+ "gstreamer",
+ "gstreamer-audio",
+ "gstreamer-play",
+ "gtk4",
+ "itertools 0.14.0",
+ "libadwaita",
+ "lofty",
+ "log",
+ "mpris-server",
+ "once_cell",
+ "pretty_env_logger",
+ "rand 0.10.2",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
