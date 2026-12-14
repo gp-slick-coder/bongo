@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     audio::cover_cache::{CoverArt, CoverCache},
     i18n::i18n,
+    utils,
 };
 
 #[derive(Debug, Clone)]
@@ -74,19 +75,7 @@ impl SongData {
     }
 
     pub fn cover_palette(&self) -> Option<&Vec<gdk::RGBA>> {
-        if let Some(cover) = &self.cover_art {
-            return Some(cover.palette());
-        }
-
-        None
-    }
-
-    pub fn cover_cache(&self) -> Option<&PathBuf> {
-        if let Some(cover) = &self.cover_art {
-            return cover.cache();
-        }
-
-        None
+        self.cover_art.as_ref().and_then(|c| c.palette())
     }
 
     pub fn from_uri(uri: &str) -> Self {
@@ -240,6 +229,7 @@ mod imp {
     pub struct Song {
         pub data: RefCell<SongData>,
         pub cover_requested: Cell<bool>,
+        pub cover_cache_requested: Cell<bool>,
         pub playing: Cell<bool>,
         pub selected: Cell<bool>,
     }
@@ -500,9 +490,47 @@ impl Song {
         self.imp().data.borrow().cover_uuid().map(|s| s.to_string())
     }
 
+    /// Returns the path of a cached copy of the cover art.
+    ///
+    /// The copy is only created when it is first asked for, on a worker
+    /// thread; until it exists this returns `None`, and the `cover`
+    /// property is notified once it has been written.
     pub fn cover_cache(&self) -> Option<PathBuf> {
         self.ensure_cover();
-        self.imp().data.borrow().cover_cache().cloned()
+
+        let (uuid, texture) = {
+            let data = self.imp().data.borrow();
+            let cover = data.cover_art.as_ref()?;
+            (cover.uuid().to_string(), cover.texture().clone())
+        };
+
+        let path = utils::cover_cache_path(&uuid);
+        if path.exists() {
+            return Some(path);
+        }
+
+        if self.imp().cover_cache_requested.replace(true) {
+            return None;
+        }
+
+        let task = match cover_thread_pool()
+            .push_future(move || utils::cache_cover_art(&uuid, &texture))
+        {
+            Ok(task) => task,
+            Err(e) => {
+                warn!("Unable to schedule cover caching: {}", e);
+                return None;
+            }
+        };
+
+        let song = self.downgrade();
+        glib::spawn_future_local(async move {
+            if let (Some(song), Ok(Some(_))) = (song.upgrade(), task.await) {
+                song.notify("cover");
+            }
+        });
+
+        None
     }
 
     pub fn duration(&self) -> u64 {

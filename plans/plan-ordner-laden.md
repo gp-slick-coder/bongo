@@ -142,6 +142,42 @@ Gemessen im echten Programm (Debug-Build, Testordner, 77 Titel):
   Ergebnis merken, statt 8 Zugriffe pro Titel.
 - Für kleine Zeilen-Thumbnails eine kleinere Größe (z. B. 48–96 px) verwenden.
 
+**Status: teilweise umgesetzt (noch nicht committet).**
+
+Umgesetzt:
+- Die **PNG-Kopie für MPRIS** wird nur noch geschrieben, wenn MPRIS danach
+  fragt, also nur für den aktuellen Titel (`Song::cover_cache`). Das geschieht
+  im Worker-Thread, danach wird `cover` gemeldet. Vorher wurden 76 PNG-Dateien
+  geschrieben (je ~22 ms), jetzt eine. Mit `gdbus` geprüft: MPRIS liefert
+  `mpris:artUrl`.
+- Die **Farbpalette** wird erst beim ersten Zugriff berechnet
+  (`CoverArt::palette`), also nur für den aktuellen Titel. Sie wird aus der
+  Textur gelesen (`gdk::TextureDownloader`, RGBA) und für alle Titel mit
+  demselben Cover geteilt.
+- **Externe Cover-Dateien** (`cover.jpg` …) werden einmal pro Ordner gesucht
+  und gemerkt (`CoverCache::find_folder_cover`).
+
+Bewusst nicht umgesetzt:
+- `from_stream_at_scale`: gemessen **langsamer** (2,86 s statt 2,41 s für 77
+  Cover). Der JPEG-Lader von gdk-pixbuf verkleinert beim Dekodieren hier nicht.
+- Kleinere Thumbnails: Gewünscht ist volle Qualität für **4K**. 384 px
+  entsprechen genau dem großen Cover (192 px logisch) bei 200 % Skalierung.
+  Die Größe bleibt deshalb 384 px.
+
+Gemessen (Debug-Build, App mit dem Ordner gestartet, Zeit ab Ordner-Auflistung):
+
+| | Liste fertig | alle Cover geladen | PNG-Dateien |
+|---|---|---|---|
+| vor Schritt 3 | 0,47 s | 3,7 s | 76 |
+| nach Schritt 3 | 0,47 s | 3,6 s | 1 |
+| nach Schritt 3, 8 statt 4 Cover-Threads (nur Test) | – | 2,85 s | 1 |
+
+Bis alle Cover da sind, ändert sich wenig. Gespart werden vor allem
+Hintergrundarbeit und Plattenplatz. Die Grenze setzen das Lesen der 144 MB
+über sshfs und das Dekodieren der großen JPEGs. Mehr Threads bringen ~20 %,
+kosten aber Spitzenspeicher (ein 5000×5000-Cover braucht beim Dekodieren
+~75 MB). Deshalb bleibt es bei 4.
+
 ### Schritt 4 (optional): Persistenter Tag-Cache
 - Wie in g4music: Tags pro URI mit mtime und Größe auf Platte speichern
   (`~/.cache/amberol/tags`).

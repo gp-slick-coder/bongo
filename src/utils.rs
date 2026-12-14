@@ -64,27 +64,34 @@ pub fn load_cover_texture(buffer: &glib::Bytes) -> Option<gdk_pixbuf::Pixbuf> {
     }
 }
 
+/// The path of the cached copy of the cover art with the given UUID.
+pub fn cover_cache_path(uuid: &str) -> PathBuf {
+    let mut path = glib::user_cache_dir();
+    path.push("amberol");
+    path.push("covers");
+    path.push(format!("{}.png", &uuid));
+    path
+}
+
 /// Stores a copy of the cover art in the user's cache directory, so that
 /// it can be referenced by URI (e.g. by the MPRIS controller).
 ///
 /// This is a blocking operation, and is meant to be called from a worker
 /// thread.
-pub fn cache_cover_art(uuid: &str, pixbuf: &gdk_pixbuf::Pixbuf) -> Option<PathBuf> {
-    let mut cache_dir = glib::user_cache_dir();
-    cache_dir.push("amberol");
-    cache_dir.push("covers");
-    glib::mkdir_with_parents(&cache_dir, 0o755);
-
-    let cache_path = cache_dir.join(format!("{}.png", &uuid));
+pub fn cache_cover_art(uuid: &str, texture: &gdk::Texture) -> Option<PathBuf> {
+    let cache_path = cover_cache_path(uuid);
     if cache_path.exists() {
         return Some(cache_path);
     }
+
+    let cache_dir = cache_path.parent()?;
+    glib::mkdir_with_parents(cache_dir, 0o755);
 
     // Write to a temporary file first, and then move it into place, so
     // that nobody can see a partially written file
     let tmp_path = cache_dir.join(format!("{}.png.{}.tmp", &uuid, glib::random_int()));
     debug!("Creating cover data cache at {:?}", &cache_path);
-    if let Err(e) = pixbuf.savev(&tmp_path, "png", &[("tEXt::Software", "amberol")]) {
+    if let Err(e) = texture.save_to_png(&tmp_path) {
         warn!("Unable to cache cover data: {}", e);
         let _ = std::fs::remove_file(&tmp_path);
         return None;
@@ -99,21 +106,25 @@ pub fn cache_cover_art(uuid: &str, pixbuf: &gdk_pixbuf::Pixbuf) -> Option<PathBu
     Some(cache_path)
 }
 
-fn color_format(has_alpha: bool) -> ColorFormat {
-    if has_alpha {
-        ColorFormat::Rgba
-    } else {
-        ColorFormat::Rgb
-    }
-}
+/// Computes the color palette used to recolor the UI.
+pub fn load_palette(texture: &gdk::Texture) -> Option<Vec<gdk::RGBA>> {
+    let mut downloader = gdk::TextureDownloader::new(texture);
+    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (bytes, stride) = downloader.download_bytes();
 
-pub fn load_palette(pixbuf: &gdk_pixbuf::Pixbuf) -> Option<Vec<gdk::RGBA>> {
-    if let Ok(palette) = get_palette(
-        pixbuf.pixel_bytes().unwrap().as_ref(),
-        color_format(pixbuf.has_alpha()),
-        5,
-        4,
-    ) {
+    // Remove the row padding, if any
+    let row_len = texture.width() as usize * 4;
+    let pixels: Vec<u8> = if stride == row_len {
+        bytes.to_vec()
+    } else {
+        bytes
+            .chunks(stride)
+            .flat_map(|row| &row[..row_len])
+            .copied()
+            .collect()
+    };
+
+    if let Ok(palette) = get_palette(&pixels, ColorFormat::Rgba, 5, 4) {
         let colors: Vec<gdk::RGBA> = palette
             .iter()
             .map(|c| {

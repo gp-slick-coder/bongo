@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
 
@@ -19,8 +19,10 @@ use crate::utils;
 #[derive(Clone, Debug)]
 pub struct CoverArt {
     texture: gdk::Texture,
-    palette: Vec<gdk::RGBA>,
-    cache: Option<PathBuf>,
+    uuid: String,
+    // The palette is only needed for the current song, so we compute it
+    // on first use; it is shared by all songs using the same cover
+    palette: Arc<OnceLock<Option<Vec<gdk::RGBA>>>>,
 }
 
 impl CoverArt {
@@ -28,18 +30,22 @@ impl CoverArt {
         self.texture.as_ref()
     }
 
-    pub fn palette(&self) -> &Vec<gdk::RGBA> {
-        self.palette.as_ref()
+    pub fn uuid(&self) -> &str {
+        &self.uuid
     }
 
-    pub fn cache(&self) -> Option<&PathBuf> {
-        self.cache.as_ref()
+    pub fn palette(&self) -> Option<&Vec<gdk::RGBA>> {
+        self.palette
+            .get_or_init(|| utils::load_palette(&self.texture))
+            .as_ref()
     }
 }
 
 #[derive(Debug)]
 pub struct CoverCache {
     entries: HashMap<String, CoverArt>,
+    // The external cover file found in each folder, if any
+    folders: HashMap<PathBuf, Option<PathBuf>>,
 }
 
 impl CoverCache {
@@ -55,6 +61,7 @@ impl CoverCache {
     fn new() -> Self {
         CoverCache {
             entries: HashMap::new(),
+            folders: HashMap::new(),
         }
     }
 
@@ -64,6 +71,41 @@ impl CoverCache {
 
     fn lookup(&self, uuid: &String) -> Option<&CoverArt> {
         self.entries.get(uuid)
+    }
+
+    /// Looks for a cover file (e.g. `cover.jpg`) in `folder`.
+    ///
+    /// The result is remembered for each folder, so that we only look
+    /// once, instead of once per song; this matters on network file
+    /// systems, where every lookup is a round trip.
+    fn find_folder_cover(folder: &Path) -> Option<PathBuf> {
+        if let Some(res) = CoverCache::global().lock().unwrap().folders.get(folder) {
+            return res.clone();
+        }
+
+        const NAMES: [&str; 8] = [
+            "Cover.jpg",
+            "Cover.png",
+            "cover.jpg",
+            "cover.png",
+            "Folder.jpg",
+            "Folder.png",
+            "folder.jpg",
+            "folder.png",
+        ];
+
+        let res = NAMES.iter().map(|n| folder.join(n)).find(|f| {
+            debug!("Looking for external cover file: {:?}", f);
+            f.is_file()
+        });
+
+        CoverCache::global()
+            .lock()
+            .unwrap()
+            .folders
+            .insert(folder.to_path_buf(), res.clone());
+
+        res
     }
 
     fn load_cover_art(tag: &lofty::tag::Tag, path: Option<&Path>) -> Option<glib::Bytes> {
@@ -93,32 +135,11 @@ impl CoverCache {
         // to be in a hot cache; looking for a separate file will blow a bunch of
         // caches out of the water, which will slow down loading the song into the
         // playlist model
-        if let Some(p) = path {
-            let ext_cover_basename = vec!["Cover", "cover", "Folder", "folder"];
-            let ext_cover_ext = vec!["jpg", "png"];
-
-            let ext_covers = ext_cover_basename
-                .iter()
-                .map(|&b| {
-                    ext_cover_ext
-                        .iter()
-                        .map(move |&e| format!("{}.{}", &b, &e))
-                        .collect::<Vec<_>>()
-                })
-                .fold(vec![], |mut v, mut dat| {
-                    v.append(&mut dat);
-                    v
-                });
-            for name in ext_covers {
-                let mut cover_file = PathBuf::from(p);
-                cover_file.push(name);
-                debug!("Looking for external cover file: {:?}", &cover_file);
-
-                let f = gio::File::for_path(&cover_file);
-                if let Ok((res, _)) = f.load_bytes(None::<&gio::Cancellable>) {
-                    debug!("Loading cover from external cover file");
-                    return Some(res);
-                }
+        if let Some(cover_file) = path.and_then(Self::find_folder_cover) {
+            let f = gio::File::for_path(&cover_file);
+            if let Ok((res, _)) = f.load_bytes(None::<&gio::Cancellable>) {
+                debug!("Loading cover from external cover file {:?}", &cover_file);
+                return Some(res);
             }
         }
 
@@ -228,20 +249,12 @@ impl CoverCache {
         // The pixel buffer for the cover art
         let cover_pixbuf = cover_art.as_ref().and_then(utils::load_cover_texture)?;
 
-        // Cache the pixel buffer, so that the MPRIS controller can
-        // reference it later
-        let cache_path = utils::cache_cover_art(&uuid, &cover_pixbuf);
-
-        // The texture we draw on screen
-        let texture = gdk::Texture::for_pixbuf(&cover_pixbuf);
-
-        // The color palette we use for styling the UI
-        let palette = utils::load_palette(&cover_pixbuf)?;
-
+        // The texture we draw on screen; the palette and the cache file
+        // used by MPRIS are only created when needed
         let res = CoverArt {
-            texture,
-            palette,
-            cache: cache_path,
+            texture: gdk::Texture::for_pixbuf(&cover_pixbuf),
+            uuid: uuid.clone(),
+            palette: Arc::default(),
         };
 
         let res = CoverCache::global()
@@ -261,5 +274,6 @@ impl CoverCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.folders.clear();
     }
 }
