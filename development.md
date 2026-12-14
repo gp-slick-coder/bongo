@@ -1,6 +1,6 @@
 # Entwicklung
 
-Amberol lokal aus dem Quellcode bauen und starten (getestet unter Ubuntu 26.10).
+Bongo lokal aus dem Quellcode bauen und starten (getestet unter Ubuntu 26.10).
 
 ## Einmalig einrichten
 
@@ -22,7 +22,7 @@ Der erste Build dauert ein paar Minuten. Nach jeder Code-Änderung reicht dieser
 
 ```bash
 meson devenv -C _builddir
-./src/amberol
+./src/bongo
 ```
 
 `meson devenv` öffnet eine eigene Shell. Mit `exit` verlässt du sie wieder.
@@ -30,5 +30,5 @@ meson devenv -C _builddir
 Für ausführliche Logs starte stattdessen mit:
 
 ```bash
-RUST_LOG=amberol=debug ./src/amberol
+RUST_LOG=bongo=debug ./src/bongo
 ```

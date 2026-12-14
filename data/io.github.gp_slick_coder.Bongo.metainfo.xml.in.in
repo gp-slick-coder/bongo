@@ -3,12 +3,12 @@
   <id>@APPLICATION_ID@</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>Amberol</name>
+  <name>Bongo</name>
   <summary>Plays music, and nothing else</summary>
   <description>
     <p>
-      Amberol is a music player with no delusions of grandeur. If you just
-      want to play music available on your local system then Amberol is the
+      Bongo is a music player with no delusions of grandeur. If you just
+      want to play music available on your local system then Bongo is the
       music player you are looking for.
     </p>
     <p>Current features:</p>
@@ -26,31 +26,29 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image>https://www.bassi.io/~ebassi/amberol/screenshots/0.10/amberol-full.png</image>
+      <image>https://raw.githubusercontent.com/gp-slick-coder/bongo/main/data/screenshots/bongo-full.png</image>
     </screenshot>
     <screenshot>
-      <image>https://www.bassi.io/~ebassi/amberol/screenshots/0.10/amberol-compact.png</image>
+      <image>https://raw.githubusercontent.com/gp-slick-coder/bongo/main/data/screenshots/bongo-compact.png</image>
     </screenshot>
     <screenshot>
-      <image>https://www.bassi.io/~ebassi/amberol/screenshots/0.10/amberol-playlist.png</image>
+      <image>https://raw.githubusercontent.com/gp-slick-coder/bongo/main/data/screenshots/bongo-playlist.png</image>
     </screenshot>
     <screenshot>
-      <image>https://www.bassi.io/~ebassi/amberol/screenshots/0.10/amberol-recolor.png</image>
+      <image>https://raw.githubusercontent.com/gp-slick-coder/bongo/main/data/screenshots/bongo-recolor.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">@APPLICATION_ID@.desktop</launchable>
-  <url type="homepage">https://gitlab.gnome.org/World/amberol</url>
-  <url type="bugtracker">https://gitlab.gnome.org/World/amberol/-/issues</url>
+  <url type="homepage">https://github.com/gp-slick-coder/bongo</url>
+  <url type="bugtracker">https://github.com/gp-slick-coder/bongo/issues</url>
   <url type="donation">https://ko-fi.com/emmanueleb</url>
-  <url type="contact">https://matrix.to/#/#amberol:gnome.org</url>
-  <url type="vcs-browser">https://gitlab.gnome.org/World/amberol</url>
-  <url type="translate">https://l10n.gnome.org/module/amberol/</url>
+  <url type="vcs-browser">https://github.com/gp-slick-coder/bongo</url>
   <developer_name>Emmanuele Bassi</developer_name>
   <developer id="io.bassi">
     <name>Emmanuele Bassi</name>
   </developer>
   <update_contact>ebassi_at_gnome.org</update_contact>
-  <translation type="gettext">amberol</translation>
+  <translation type="gettext">bongo</translation>
   <custom>
     <value key="Purism::form_factor">mobile</value>
   </custom>

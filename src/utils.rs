@@ -70,7 +70,7 @@ pub fn load_cover_texture(buffer: &glib::Bytes) -> Option<gdk_pixbuf::Pixbuf> {
 /// The path of the cached copy of the cover art with the given UUID.
 pub fn cover_cache_path(uuid: &str) -> PathBuf {
     let mut path = glib::user_cache_dir();
-    path.push("amberol");
+    path.push("bongo");
     path.push("covers");
     path.push(format!("{}.png", &uuid));
     path
@@ -291,7 +291,7 @@ pub fn collect_audio_files(files: Vec<gio::File>) -> Vec<gio::File> {
 
 pub fn store_playlist(queue: &Queue) {
     let pls = glib::KeyFile::new();
-    pls.set_string("playlist", "X-GNOME-Title", "Amberol's current playlist");
+    pls.set_string("playlist", "X-GNOME-Title", "Bongo's current playlist");
 
     pls.set_int64("playlist", "NumberOfEntries", queue.n_songs() as i64);
 
@@ -305,7 +305,7 @@ pub fn store_playlist(queue: &Queue) {
     }
 
     let mut pls_cache = glib::user_cache_dir();
-    pls_cache.push("amberol");
+    pls_cache.push("bongo");
     pls_cache.push("playlists");
     pls_cache.push("current.pls");
 
@@ -326,7 +326,7 @@ pub fn store_playlist(queue: &Queue) {
 
 pub fn load_cached_songs() -> Option<Vec<gio::File>> {
     let mut pls_cache = glib::user_cache_dir();
-    pls_cache.push("amberol");
+    pls_cache.push("bongo");
     pls_cache.push("playlists");
     pls_cache.push("current.pls");
 
@@ -355,7 +355,7 @@ pub fn load_cached_songs() -> Option<Vec<gio::File>> {
 
 pub fn has_cached_playlist() -> bool {
     let mut pls_cache = glib::user_cache_dir();
-    pls_cache.push("amberol");
+    pls_cache.push("bongo");
     pls_cache.push("playlists");
     pls_cache.push("current.pls");
 

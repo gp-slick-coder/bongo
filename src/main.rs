@@ -32,9 +32,9 @@ use self::application::Application;
 fn main() -> glib::ExitCode {
     let mut builder = pretty_env_logger::formatted_builder();
     if APPLICATION_ID.ends_with("Devel") {
-        builder.filter(Some("amberol"), LevelFilter::Debug);
+        builder.filter(Some("bongo"), LevelFilter::Debug);
     } else {
-        builder.filter(Some("amberol"), LevelFilter::Info);
+        builder.filter(Some("bongo"), LevelFilter::Info);
     }
     builder.init();
 
@@ -50,20 +50,20 @@ fn main() -> glib::ExitCode {
     debug!("Setting up pulseaudio environment");
     let app_id = APPLICATION_ID.trim_end_matches(".Devel");
     env::set_var("PULSE_PROP_application.icon_name", app_id);
-    env::set_var("PULSE_PROP_application.metadata().name", "Amberol");
+    env::set_var("PULSE_PROP_application.metadata().name", "Bongo");
     env::set_var("PULSE_PROP_media.role", "music");
 
     debug!("Loading resources");
     let resources = match env::var("MESON_DEVENV") {
-        Err(_) => gio::Resource::load(PKGDATADIR.to_owned() + "/amberol.gresource")
-            .expect("Unable to find amberol.gresource"),
+        Err(_) => gio::Resource::load(PKGDATADIR.to_owned() + "/bongo.gresource")
+            .expect("Unable to find bongo.gresource"),
         Ok(_) => match env::current_exe() {
             Ok(path) => {
                 let mut resource_path = path;
                 resource_path.pop();
-                resource_path.push("amberol.gresource");
+                resource_path.push("bongo.gresource");
                 gio::Resource::load(&resource_path)
-                    .expect("Unable to find amberol.gresource in devenv")
+                    .expect("Unable to find bongo.gresource in devenv")
             }
             Err(err) => {
                 error!("Unable to find the current path: {}", err);
@@ -74,8 +74,8 @@ fn main() -> glib::ExitCode {
     gio::resources_register(&resources);
 
     debug!("Setting up application (profile: {})", &PROFILE);
-    glib::set_application_name("Amberol");
-    glib::set_program_name(Some("amberol"));
+    glib::set_application_name("Bongo");
+    glib::set_program_name(Some("bongo"));
 
     gst::init().expect("Failed to initialize gstreamer");
 

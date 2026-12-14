@@ -276,7 +276,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Song {
-        const NAME: &'static str = "AmberolSong";
+        const NAME: &'static str = "BongoSong";
         type Type = super::Song;
     }
 

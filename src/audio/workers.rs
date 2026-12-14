@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026  Amberol contributors
+// SPDX-FileCopyrightText: 2026  Bongo contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Thread pools for blocking work that must not run on the main thread.

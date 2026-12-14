@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Amberol
+Name=Bongo
 GenericName=Music Player
-TryExec=amberol
-Exec=amberol %U
+TryExec=bongo
+Exec=bongo %U
 Icon=@APPLICATION_ID@
 Terminal=false
 Type=Application

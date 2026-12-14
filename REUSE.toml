@@ -1,7 +1,7 @@
 version = 1
-SPDX-PackageName = "amberol"
+SPDX-PackageName = "bongo"
 SPDX-PackageSupplier = "Emmanuele Bassi"
-SPDX-PackageDownloadLocation = "https://gitlab.gnome.org/ebassi/amberol"
+SPDX-PackageDownloadLocation = "https://github.com/gp-slick-coder/bongo"
 
 [[annotations]]
 path = ".gitignore"
@@ -16,7 +16,7 @@ SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "amberol.doap"
+path = "bongo.doap"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Sophie Herold"
 SPDX-License-Identifier = "CC0-1.0"
@@ -34,37 +34,37 @@ SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "io.bassi.Amberol.json"
+path = "io.github.gp_slick_coder.Bongo.json"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "io.bassi.Amberol.Devel.json"
+path = "io.github.gp_slick_coder.Bongo.Devel.json"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "data/io.bassi.Amberol.metainfo.xml.in.in"
+path = "data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "data/io.bassi.Amberol.desktop.in.in"
+path = "data/io.github.gp_slick_coder.Bongo.desktop.in.in"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "data/io.bassi.Amberol.gschema.xml"
+path = "data/io.github.gp_slick_coder.Bongo.gschema.xml"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "data/io.bassi.Amberol.service.in"
+path = "data/io.github.gp_slick_coder.Bongo.service.in"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
@@ -76,13 +76,13 @@ SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = "data/icons/hicolor/scalable/apps/io.bassi.Amberol.**"
+path = "data/icons/hicolor/scalable/apps/io.github.gp_slick_coder.Bongo.**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Jakub Steiner"
 SPDX-License-Identifier = "CC-BY-SA-3.0"
 
 [[annotations]]
-path = "data/icons/hicolor/symbolic/apps/io.bassi.Amberol.**"
+path = "data/icons/hicolor/symbolic/apps/io.github.gp_slick_coder.Bongo.**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Jakub Steiner"
 SPDX-License-Identifier = "CC-BY-SA-3.0"
@@ -106,7 +106,7 @@ SPDX-FileCopyrightText = "2022  Translation authors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
-path = "src/amberol.gresource.xml"
+path = "src/bongo.gresource.xml"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "GPL-3.0-or-later"

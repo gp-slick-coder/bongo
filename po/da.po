@@ -1,12 +1,12 @@
-# Danish translation for amberol.
-# Copyright (C) 2022 amberol's COPYRIGHT HOLDER
-# This file is distributed under the same license as the amberol package.
+# Danish translation for bongo.
+# Copyright (C) 2022 bongo's COPYRIGHT HOLDER
+# This file is distributed under the same license as the bongo package.
 # Alan Mortensen <over.tackiness223@passinbox.com>, 2022-26.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: amberol main\n"
-"Report-Msgid-Bugs-To: https://gitlab.gnome.org/World/amberol/-/issues/\n"
+"Project-Id-Version: bongo main\n"
+"Report-Msgid-Bugs-To: https://github.com/gp-slick-coder/bongo/issues\n"
 "POT-Creation-Date: 2026-07-08 19:26+0000\n"
 "PO-Revision-Date: 2026-08-27 18:54+0200\n"
 "Last-Translator: Alan Mortensen <over.tackiness223@passinbox.com>\n"
@@ -18,59 +18,59 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Generator: Poedit 3.4.2\n"
 
-#: data/io.bassi.Amberol.desktop.in.in:2
-#: data/io.bassi.Amberol.metainfo.xml.in.in:6
-msgid "Amberol"
-msgstr "Amberol"
+#: data/io.github.gp_slick_coder.Bongo.desktop.in.in:2
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:6
+msgid "Bongo"
+msgstr "Bongo"
 
-#: data/io.bassi.Amberol.desktop.in.in:3
+#: data/io.github.gp_slick_coder.Bongo.desktop.in.in:3
 msgid "Music Player"
 msgstr "Musikafspiller"
 
 #. Translators: Search terms to find this application. Do NOT translate or localize the semicolons! The list MUST also end with a semicolon!
-#: data/io.bassi.Amberol.desktop.in.in:11
+#: data/io.github.gp_slick_coder.Bongo.desktop.in.in:11
 msgid "music;player;media;audio;playlist;"
 msgstr "musik;afspiller;medie;lyd;afspilningsliste;playliste;"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:7
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:7
 msgid "Plays music, and nothing else"
 msgstr "Afspiller musik og ikke andet"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:9
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:9
 msgid ""
-"Amberol is a music player with no delusions of grandeur. If you just want to "
-"play music available on your local system then Amberol is the music player "
+"Bongo is a music player with no delusions of grandeur. If you just want to "
+"play music available on your local system then Bongo is the music player "
 "you are looking for."
 msgstr ""
-"Amberol er en musikafspiller uden storhedsvanvid. Vil du bare afspille musik "
-"fra dit lokale system, er Amberol den musikafspiller, du har ledt efter."
+"Bongo er en musikafspiller uden storhedsvanvid. Vil du bare afspille musik "
+"fra dit lokale system, er Bongo den musikafspiller, du har ledt efter."
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:14
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:14
 msgid "Current features:"
 msgstr "Nuværende funktioner:"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:16
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:16
 msgid "adaptive UI"
 msgstr "tilpassende brugergrænseflade"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:17
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:17
 msgid "UI recoloring using the album art"
 msgstr "farvelægning af brugergrænsefladen med brug af pladeomslaget"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:18
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:18
 msgid "drag and drop support to queue songs"
 msgstr "sæt sange i kø med træk-og-slip"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:19
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:19
 msgid "shuffle and repeat"
 msgstr "bland og gentag"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:20
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:20
 msgid "MPRIS integration"
 msgstr "MPRIS-integration"
 
-#: data/io.bassi.Amberol.metainfo.xml.in.in:48
-#: data/io.bassi.Amberol.metainfo.xml.in.in:50
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:48
+#: data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in:50
 msgid "Emmanuele Bassi"
 msgstr "Emmanuele Bassi"
 
@@ -190,8 +190,8 @@ msgid "_Keyboard Shortcuts"
 msgstr "_Tastaturgenveje"
 
 #: src/gtk/playback-control.blp:222
-msgid "_About Amberol"
-msgstr "_Om Amberol"
+msgid "_About Bongo"
+msgstr "_Om Bongo"
 
 #: src/gtk/playback-control.blp:227
 msgid "_Quit"
@@ -380,8 +380,8 @@ msgstr ""
 "E-mail <danskgruppen@groups.io>"
 
 #: src/application.rs:255
-msgid "Amberol needs to run in the background to play music"
-msgstr "Amberol skal køre i baggrunden for at kunne afspille musik"
+msgid "Bongo needs to run in the background to play music"
+msgstr "Bongo skal køre i baggrunden for at kunne afspille musik"
 
 #: src/audio/inhibit_controller.rs:40
 msgid "Playback in progress"
@@ -530,8 +530,8 @@ msgstr "Kan ikke åbne mappen"
 #~ msgid "Plays music and nothing else"
 #~ msgstr "Afspiller musik og ikke andet"
 
-#~ msgid "Amberol cannot run in the background"
-#~ msgstr "Amberol kan ikke køre i baggrunden"
+#~ msgid "Bongo cannot run in the background"
+#~ msgstr "Bongo kan ikke køre i baggrunden"
 
 #~ msgid "“{}” is not a supported audio file"
 #~ msgstr "“{}” er ikke en understøttet lydfil"
@@ -539,5 +539,5 @@ msgstr "Kan ikke åbne mappen"
 #~ msgid "Unrecognized file type for “{}”"
 #~ msgstr "Filtypen for “{}” kunne ikke genkendes"
 
-#~ msgid "Amberol is running in the background"
-#~ msgstr "Amberol kører i baggrunden"
+#~ msgid "Bongo is running in the background"
+#~ msgstr "Bongo kører i baggrunden"
