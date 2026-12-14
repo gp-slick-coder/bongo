@@ -564,6 +564,9 @@ impl Window {
                     now.elapsed().as_millis()
                 );
 
+                // Remember the metadata we read, for the next time
+                Song::save_tag_cache();
+
                 // Re-enable the actions
                 win.action_set_enabled("queue.add-song", true);
                 win.action_set_enabled("queue.add-folder", true);

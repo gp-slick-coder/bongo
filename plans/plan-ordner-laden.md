@@ -184,6 +184,32 @@ kosten aber Spitzenspeicher (ein 5000×5000-Cover braucht beim Dekodieren
 - Beim erneuten Öffnen desselben Ordners werden nur geänderte Dateien gelesen.
   Das hilft besonders bei sshfs.
 
+**Status: umgesetzt (noch nicht committet).**
+- Neues Modul `src/audio/tag_cache.rs`: Pro URI werden Interpret, Titel,
+  Album, Dauer und UUID gespeichert, dazu Änderungszeit (ns) und Größe der
+  Datei. Gespeichert wird als JSON in `~/.cache/amberol/tags.json` (mit
+  `serde_json`, das schon eine Abhängigkeit war), mit Versionsnummer im
+  Format.
+- `SongData::load` macht zuerst ein `stat`. Stimmen Änderungszeit und Größe
+  mit dem Cache überein, wird die Datei nicht geöffnet.
+- Nach jedem Laden speichert `Song::save_tag_cache()` den Cache im
+  Worker-Thread, aber nur, wenn sich etwas geändert hat. Geschrieben wird
+  erst in eine Temp-Datei, dann umbenannt.
+
+Gemessen (Debug-Build, App mit dem Ordner gestartet):
+
+| | Total loading time | gelesen / aus Cache |
+|---|---|---|
+| 1. Start, leerer Cache | 482 ms | 77 / 0 |
+| 2. und 3. Start | **2–3 ms** | 0 / 77 |
+| 2 Einträge mit veraltetem Zeitstempel | – | 2 / 75 |
+
+Laden und Speichern des Caches (77 Einträge) dauern je ~1 ms.
+
+Noch offen: Der Cache wird nie aufgeräumt. Einträge für gelöschte Dateien
+bleiben stehen. Das sind ~320 Byte pro Titel, also ~3 MB bei 10.000 Titeln.
+Falls nötig, später Einträge entfernen, die lange nicht benutzt wurden.
+
 ### Schritt 5: Kleinigkeiten
 - `queue.contains()` ist O(n) pro Titel (O(n²) gesamt). Bei großen
   Bibliotheken durch ein `HashSet` der UUIDs ersetzen.

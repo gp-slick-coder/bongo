@@ -24,7 +24,10 @@ use once_cell::sync::Lazy;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    audio::cover_cache::{CoverArt, CoverCache},
+    audio::{
+        cover_cache::{CoverArt, CoverCache},
+        tag_cache::{CachedTags, FileStamp, TagCache},
+    },
     i18n::i18n,
     utils,
 };
@@ -103,6 +106,26 @@ impl SongData {
             return None;
         }
 
+        // Files that did not change since we last read them don't need
+        // to be read again
+        let stamp = FileStamp::for_path(&path);
+        if let Some(stamp) = stamp {
+            let cached = TagCache::global().lock().unwrap().lookup(uri, stamp);
+            if let Some(tags) = cached {
+                debug!("Using cached tags for {}", uri);
+                return Some(SongData {
+                    artist: tags.artist,
+                    title: tags.title,
+                    album: tags.album,
+                    cover_art: None,
+                    cover_uuid: None,
+                    uuid: tags.uuid,
+                    duration: tags.duration,
+                    file,
+                });
+            }
+        }
+
         // We skip the cover art here: decoding it is by far the most
         // expensive part of loading a song, and embedded pictures can be
         // several megabytes each. The cover is loaded on demand instead,
@@ -178,6 +201,20 @@ impl SongData {
 
         let properties = lofty::prelude::AudioFile::properties(&tagged_file);
         let duration = properties.duration().as_secs();
+
+        if let Some(stamp) = stamp {
+            TagCache::global().lock().unwrap().insert(
+                uri,
+                stamp,
+                CachedTags {
+                    artist: artist.clone(),
+                    title: title.clone(),
+                    album: album.clone(),
+                    duration,
+                    uuid: uuid.clone(),
+                },
+            );
+        }
 
         debug!(
             "Song {:?} ('{:?}') loading time: {} ms",
@@ -368,6 +405,13 @@ impl Song {
                     None
                 }
             }
+        }
+    }
+
+    /// Writes the song metadata cache to disk, on a worker thread.
+    pub fn save_tag_cache() {
+        if let Err(e) = song_thread_pool().push(|| TagCache::global().lock().unwrap().save()) {
+            warn!("Unable to schedule saving the tag cache: {}", e);
         }
     }
 

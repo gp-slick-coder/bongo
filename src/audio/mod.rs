@@ -56,6 +56,7 @@ mod queue;
 mod shuffle;
 mod song;
 mod state;
+mod tag_cache;
 mod waveform_generator;
 
 pub use player::{
