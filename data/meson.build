@@ -53,7 +53,9 @@ install_data('io.github.gp_slick_coder.Bongo.gschema.xml',
 )
 
 # Compile schemas locally, so we can run uninstalled under a devenv
-gnome.compile_schemas()
+gnome.compile_schemas(
+  depend_files: files('io.github.gp_slick_coder.Bongo.gschema.xml'),
+)
 
 compile_schemas = find_program('glib-compile-schemas', required: false)
 if compile_schemas.found()
