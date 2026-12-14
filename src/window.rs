@@ -12,7 +12,7 @@ use std::{
 use adw::subclass::prelude::*;
 use glib::{clone, closure_local};
 use gtk::{gdk, gio, glib, prelude::*, CompositeTemplate};
-use log::debug;
+use log::{debug, warn};
 
 use crate::{
     audio::{AudioPlayer, RepeatMode, ReplayGainMode, Song},
@@ -541,16 +541,14 @@ impl Window {
             async move {
                 let mut songs = Vec::new();
                 let mut duplicates: u32 = 0;
+                let queue_keys = win.player().map(|p| p.queue().song_keys());
 
                 for (cur_file, task) in tasks.into_iter().enumerate() {
-                    if let Some(s) = task.await {
-                        if let Some(player) = win.player() {
-                            let queue = player.queue();
-                            if queue.contains(&s) {
-                                duplicates += 1;
-                            } else {
-                                songs.push(s);
-                            }
+                    if let (Some(s), Some(keys)) = (task.await, &queue_keys) {
+                        if keys.contains(&s) {
+                            duplicates += 1;
+                        } else {
+                            songs.push(s);
                         }
                     }
                     win.imp()
@@ -631,36 +629,23 @@ impl Window {
     }
 
     fn add_files_to_queue(&self, model: &gio::ListModel) {
-        let mut queue: Vec<gio::File> = vec![];
+        let files: Vec<gio::File> = (0..model.n_items())
+            .filter_map(|pos| model.item(pos).and_downcast::<gio::File>())
+            .collect();
 
-        for pos in 0..model.n_items() {
-            let file = model.item(pos).unwrap().downcast::<gio::File>().unwrap();
-
-            if let Ok(info) = file.query_info(
-                "standard::name,standard::display-name,standard::type,standard::content-type",
-                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-                gio::Cancellable::NONE,
-            ) {
-                match info.file_type() {
-                    gio::FileType::Regular => {
-                        if let Some(content_type) = info.content_type() {
-                            if gio::content_type_is_mime_type(&content_type, "audio/*") {
-                                debug!("Adding file '{}' to the queue", file.uri());
-                                queue.push(file);
-                            }
-                        }
-                    }
-                    gio::FileType::Directory => {
-                        debug!("Adding folder '{}' to the queue", file.uri());
-                        let files = utils::load_files_from_folder(&file, true);
-                        queue.extend(files);
-                    }
-                    _ => (),
+        // Checking the files and walking through folders can block for a
+        // long time, especially on network file systems, so we do it on a
+        // worker thread
+        glib::spawn_future_local(clone!(
+            #[weak(rename_to = win)]
+            self,
+            async move {
+                match gio::spawn_blocking(move || utils::collect_audio_files(files)).await {
+                    Ok(queue) => win.queue_songs(queue),
+                    Err(_) => warn!("Unable to collect the files to add"),
                 }
             }
-        }
-
-        self.queue_songs(queue);
+        ));
     }
 
     // Bind the PlayerState to the UI

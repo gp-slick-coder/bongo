@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use core::cmp::Ordering;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::OnceLock};
 
 use color_thief::{get_palette, ColorFormat};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -250,6 +250,42 @@ pub fn load_files_from_folder(folder: &gio::File, recursive: bool) -> Vec<gio::F
     res
 }
 
+/// Turns a list of files and folders into the list of audio files to add
+/// to the queue; folders are searched recursively.
+///
+/// This is a blocking operation, and is meant to be called from a worker
+/// thread.
+pub fn collect_audio_files(files: Vec<gio::File>) -> Vec<gio::File> {
+    let mut queue: Vec<gio::File> = vec![];
+
+    for file in files {
+        if let Ok(info) = file.query_info(
+            "standard::name,standard::display-name,standard::type,standard::content-type",
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            gio::Cancellable::NONE,
+        ) {
+            match info.file_type() {
+                gio::FileType::Regular => {
+                    if let Some(content_type) = info.content_type() {
+                        if gio::content_type_is_mime_type(&content_type, "audio/*") {
+                            debug!("Adding file '{}' to the queue", file.uri());
+                            queue.push(file);
+                        }
+                    }
+                }
+                gio::FileType::Directory => {
+                    debug!("Adding folder '{}' to the queue", file.uri());
+                    let files = load_files_from_folder(&file, true);
+                    queue.extend(files);
+                }
+                _ => (),
+            }
+        }
+    }
+
+    queue
+}
+
 pub fn store_playlist(queue: &Queue) {
     let pls = glib::KeyFile::new();
     pls.set_string("playlist", "X-GNOME-Title", "Amberol's current playlist");
@@ -268,12 +304,31 @@ pub fn store_playlist(queue: &Queue) {
     let mut pls_cache = glib::user_cache_dir();
     pls_cache.push("amberol");
     pls_cache.push("playlists");
-    glib::mkdir_with_parents(&pls_cache, 0o755);
-
     pls_cache.push("current.pls");
-    match pls.save_to_file(&pls_cache) {
-        Ok(_) => debug!("Current playlist updated to: {:?}", &pls_cache),
-        Err(e) => debug!("Unable to save current playlist: {e}"),
+
+    let data = pls.to_data().to_string();
+
+    // Write the file on a worker thread; the pool has a single thread, so
+    // that writes happen in order, and an older playlist never replaces a
+    // newer one
+    static POOL: OnceLock<glib::ThreadPool> = OnceLock::new();
+    let pool = POOL.get_or_init(|| {
+        glib::ThreadPool::exclusive(1).expect("Unable to create the playlist thread pool")
+    });
+
+    let res = pool.push(move || {
+        if let Some(dir) = pls_cache.parent() {
+            glib::mkdir_with_parents(dir, 0o755);
+        }
+
+        match glib::file_set_contents(&pls_cache, data.as_bytes()) {
+            Ok(_) => debug!("Current playlist updated to: {:?}", &pls_cache),
+            Err(e) => debug!("Unable to save current playlist: {e}"),
+        }
+    });
+
+    if let Err(e) = res {
+        warn!("Unable to schedule saving the playlist: {e}");
     }
 }
 

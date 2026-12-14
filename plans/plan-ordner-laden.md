@@ -216,6 +216,36 @@ Falls nötig, später Einträge entfernen, die lange nicht benutzt wurden.
 - `utils::store_playlist` und `cache_cover_art` prüfen, ob sie im Haupt-Thread
   blockieren.
 
+**Status: umgesetzt (noch nicht committet).**
+- **Duplikat-Prüfung:** `Queue::song_keys()` sammelt einmal pro Ladevorgang
+  UUIDs und URIs der Warteschlange in HashSets. `SongKeys::contains` prüft
+  dann in O(1) und verhält sich genau wie `Song::equals` (gleiche UUID, oder
+  gleiche URI, wenn einer keine UUID hat). `Queue::contains` ist entfallen.
+- **Ordner auflisten:** `add_files_to_queue` prüft die Dateien und durchsucht
+  Ordner jetzt in einem Worker-Thread (`gio::spawn_blocking` mit
+  `utils::collect_audio_files`). Vorher lief das rekursiv im Haupt-Thread,
+  was bei großen Ordnern über sshfs die Oberfläche einfrieren kann.
+- **Wiedergabeliste speichern:** `store_playlist` stellt die Daten weiter im
+  Haupt-Thread zusammen, schreibt sie aber in einem eigenen Worker mit genau
+  einem Thread (`glib::file_set_contents`, atomar). So bleibt die Reihenfolge
+  der Schreibvorgänge erhalten.
+- `cache_cover_art` läuft seit Schritt 3 schon im Worker-Thread.
+
+Gemessen (Debug-Build, `D:/Singles` rekursiv: 4.999 Dateien, 4.346 Titel,
+Tag-Cache warm), denselben Ordner ein zweites Mal öffnen, also alles Duplikate:
+
+| | Total loading time |
+|---|---|
+| vor Schritt 5 | 3,47 s |
+| nach Schritt 5 | **0,84 s** |
+
+Bemerkt, aber nicht geändert:
+- Ausgewählte Titel entfernen (`remove_song` in einer Schleife) ist ebenfalls
+  O(n²). Das betrifft aber das Entfernen, nicht das Laden.
+- Wird die App innerhalb weniger Millisekunden nach einer Änderung beendet,
+  kann das Speichern der Wiedergabeliste ausfallen, weil es jetzt im
+  Hintergrund läuft.
+
 ## Reihenfolge und Prüfung
 
 1. Schritt 0 (messen) → Schritt 1 → erneut messen. Wahrscheinlich ist das Ziel
