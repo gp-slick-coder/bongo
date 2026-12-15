@@ -1,61 +1,60 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg height="128px" viewBox="0 0 128 128" width="128px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-    <linearGradient id="a" gradientTransform="matrix(1.008894 0 0 1.00892 -0.568699 -2.626877)" gradientUnits="userSpaceOnUse" x1="8" x2="120" y1="236" y2="236">
-        <stop offset="0" stop-color="#498fe5"/>
-        <stop offset="0.186734" stop-color="#1a5fb4" stop-opacity="0.984314"/>
-        <stop offset="0.392857" stop-color="#2579e0" stop-opacity="0.968627"/>
-        <stop offset="0.617036" stop-color="#5596e6" stop-opacity="0.956863"/>
-        <stop offset="0.855136" stop-color="#134583"/>
-        <stop offset="1" stop-color="#2677df"/>
-    </linearGradient>
-    <linearGradient id="b" gradientTransform="matrix(0.659952 0.659952 -0.659952 0.659952 176.852005 -137.325138)" gradientUnits="userSpaceOnUse" x1="139.477295" x2="25.039328" y1="259.588104" y2="189.370285">
-        <stop offset="0" stop-color="#59cde7"/>
-        <stop offset="1" stop-color="#1c71d8"/>
-    </linearGradient>
-    <clipPath id="c">
-        <rect height="128" width="128"/>
-    </clipPath>
-    <clipPath id="d">
-        <rect height="128" width="128"/>
-    </clipPath>
-    <filter id="e" height="100%" width="100%" x="0%" y="0%">
-        <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/>
-    </filter>
-    <mask id="f">
-        <g clip-path="url(#d)" filter="url(#e)">
-            <g clip-path="url(#c)">
-                <path d="m 64 4 c 30.929688 0 56 25.070312 56 56 v 8 c 0 30.929688 -25.070312 56 -56 56 s -56 -25.070312 -56 -56 v -8 c 0 -30.929688 25.070312 -56 56 -56 z m 0 0" fill="url(#a)"/>
-                <path d="m 103.59375 99.59375 c -21.867188 21.875 -57.320312 21.875 -79.191406 0 c -21.871094 -21.867188 -21.871094 -57.320312 0 -79.191406 s 57.324218 -21.871094 79.191406 0 c 21.875 21.871094 21.875 57.324218 0 79.191406 z m 0 0" fill="url(#b)"/>
-                <path d="m 64 21.742188 c -10.238281 0 -20.476562 3.90625 -28.285156 11.714843 c -15.621094 15.621094 -15.621094 40.953125 0 56.574219 c 15.621094 15.617188 40.949218 15.617188 56.570312 0 c 15.621094 -15.621094 15.621094 -40.953125 0 -56.574219 c -7.808594 -7.808593 -18.046875 -11.714843 -28.285156 -11.714843 z m -10.152344 20.25 c 1.027344 -0.027344 2.085938 0.214843 3.085938 0.773437 l 25 14 c 4.085937 2.292969 4.085937 8.175781 0 10.46875 l -25 14 c -4 2.238281 -8.933594 -0.652344 -8.933594 -5.234375 v -28 c 0 -3.4375 2.777344 -5.921875 5.847656 -6.007812 z m 0 0" fill="#1a5fb4"/>
-                <path d="m 64 19.742188 c -10.238281 0 -20.476562 3.90625 -28.285156 11.714843 c -15.621094 15.621094 -15.621094 40.953125 0 56.574219 c 15.621094 15.617188 40.949218 15.617188 56.570312 0 c 15.621094 -15.621094 15.621094 -40.953125 0 -56.574219 c -7.808594 -7.808593 -18.046875 -11.714843 -28.285156 -11.714843 z m -10.152344 20.25 c 1.027344 -0.027344 2.085938 0.214843 3.085938 0.773437 l 25 14 c 4.085937 2.292969 4.085937 8.175781 0 10.46875 l -25 14 c -4 2.238281 -8.933594 -0.652344 -8.933594 -5.234375 v -28 c 0 -3.4375 2.777344 -5.921875 5.847656 -6.007812 z m 0 0" fill="#ffffff"/>
-                <path d="m 8.023438 58.742188 c -0.261719 14.664062 5.191406 29.40625 16.378906 40.59375 c 21.871094 21.875 57.324218 21.875 79.191406 0 c 11.191406 -11.1875 16.644531 -25.929688 16.382812 -40.59375 c -0.25 13.996093 -5.699218 27.914062 -16.382812 38.59375 c -21.867188 21.875 -57.320312 21.875 -79.191406 0 c -10.679688 -10.679688 -16.128906 -24.597657 -16.378906 -38.59375 z m 0 0" fill="#ffffff" fill-opacity="0.2"/>
-            </g>
-        </g>
-    </mask>
-    <mask id="g">
-        <g filter="url(#e)">
-            <rect fill-opacity="0.8" height="128" width="128"/>
-        </g>
-    </mask>
-    <linearGradient id="h" gradientTransform="matrix(0 0.37 -0.98462 0 295.38501 -30.360001)" gradientUnits="userSpaceOnUse" x1="300" x2="428" y1="235" y2="235">
-        <stop offset="0" stop-color="#f9f06b"/>
-        <stop offset="1" stop-color="#f5c211"/>
-    </linearGradient>
-    <clipPath id="i">
-        <rect height="128" width="128"/>
-    </clipPath>
-    <clipPath id="j">
-        <rect height="128" width="128"/>
-    </clipPath>
-    <path d="m 64 4 c 30.929688 0 56 25.070312 56 56 v 8 c 0 30.929688 -25.070312 56 -56 56 s -56 -25.070312 -56 -56 v -8 c 0 -30.929688 25.070312 -56 56 -56 z m 0 0" fill="url(#a)"/>
-    <path d="m 103.59375 99.59375 c -21.867188 21.875 -57.320312 21.875 -79.191406 0 c -21.871094 -21.867188 -21.871094 -57.320312 0 -79.191406 s 57.324218 -21.871094 79.191406 0 c 21.875 21.871094 21.875 57.324218 0 79.191406 z m 0 0" fill="url(#b)"/>
-    <path d="m 64 21.742188 c -10.238281 0 -20.476562 3.90625 -28.285156 11.714843 c -15.621094 15.621094 -15.621094 40.953125 0 56.574219 c 15.621094 15.617188 40.949218 15.617188 56.570312 0 c 15.621094 -15.621094 15.621094 -40.953125 0 -56.574219 c -7.808594 -7.808593 -18.046875 -11.714843 -28.285156 -11.714843 z m -10.152344 20.25 c 1.027344 -0.027344 2.085938 0.214843 3.085938 0.773437 l 25 14 c 4.085937 2.292969 4.085937 8.175781 0 10.46875 l -25 14 c -4 2.238281 -8.933594 -0.652344 -8.933594 -5.234375 v -28 c 0 -3.4375 2.777344 -5.921875 5.847656 -6.007812 z m 0 0" fill="#1a5fb4"/>
-    <path d="m 64 19.742188 c -10.238281 0 -20.476562 3.90625 -28.285156 11.714843 c -15.621094 15.621094 -15.621094 40.953125 0 56.574219 c 15.621094 15.617188 40.949218 15.617188 56.570312 0 c 15.621094 -15.621094 15.621094 -40.953125 0 -56.574219 c -7.808594 -7.808593 -18.046875 -11.714843 -28.285156 -11.714843 z m -10.152344 20.25 c 1.027344 -0.027344 2.085938 0.214843 3.085938 0.773437 l 25 14 c 4.085937 2.292969 4.085937 8.175781 0 10.46875 l -25 14 c -4 2.238281 -8.933594 -0.652344 -8.933594 -5.234375 v -28 c 0 -3.4375 2.777344 -5.921875 5.847656 -6.007812 z m 0 0" fill="#ffffff"/>
-    <path d="m 8.023438 58.742188 c -0.261719 14.664062 5.191406 29.40625 16.378906 40.59375 c 21.871094 21.875 57.324218 21.875 79.191406 0 c 11.191406 -11.1875 16.644531 -25.929688 16.382812 -40.59375 c -0.25 13.996093 -5.699218 27.914062 -16.382812 38.59375 c -21.867188 21.875 -57.320312 21.875 -79.191406 0 c -10.679688 -10.679688 -16.128906 -24.597657 -16.378906 -38.59375 z m 0 0" fill="#ffffff" fill-opacity="0.2"/>
-    <g clip-path="url(#j)" mask="url(#f)">
-        <g clip-path="url(#i)" mask="url(#g)">
-            <path d="m 128 80.640625 v 47.359375 h -128 v -47.359375 z m 0 0" fill="url(#h)"/>
-            <path d="m 13.308594 80.640625 l 47.355468 47.359375 h 21.214844 l -47.359375 -47.359375 z m 42.421875 0 l 47.363281 47.359375 h 21.214844 l -47.363282 -47.359375 z m 42.429687 0 l 29.839844 29.839844 v -21.210938 l -8.628906 -8.628906 z m -98.160156 7.90625 v 21.214844 l 18.238281 18.238281 h 21.214844 z m 0 0"/>
-        </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+    <title>Bongo Devel</title>
+    <defs>
+        <linearGradient id="case" x1="0" y1="0" x2="0.85" y2="1">
+            <stop stop-color="#294d54"/>
+            <stop offset=".52" stop-color="#152b37"/>
+            <stop offset="1" stop-color="#101722"/>
+        </linearGradient>
+        <linearGradient id="case-edge" x2="0" y2="1">
+            <stop stop-color="#577d80"/>
+            <stop offset=".75" stop-color="#1b323e"/>
+            <stop offset="1" stop-color="#34515b"/>
+        </linearGradient>
+        <linearGradient id="mint-rim" x2="0" y2="1">
+            <stop stop-color="#b5ffe4"/>
+            <stop offset="1" stop-color="#188f91"/>
+        </linearGradient>
+        <linearGradient id="mint" x1="0.2" y1="0" x2="0.85" y2="1">
+            <stop stop-color="#dcffe5"/>
+            <stop offset=".48" stop-color="#6af2c4"/>
+            <stop offset="1" stop-color="#1baaac"/>
+        </linearGradient>
+        <linearGradient id="sun-rim" x2="0" y2="1">
+            <stop stop-color="#ffe4a8"/>
+            <stop offset="1" stop-color="#d63b50"/>
+        </linearGradient>
+        <linearGradient id="sun" x1="0.15" y1="0" x2="0.8" y2="1">
+            <stop stop-color="#fff3b8"/>
+            <stop offset=".48" stop-color="#ffb369"/>
+            <stop offset="1" stop-color="#fa5964"/>
+        </linearGradient>
+        <clipPath id="devel-indicator">
+            <rect x="83" y="83" width="26" height="14" rx="5"/>
+        </clipPath>
+    </defs>
+
+    <path d="M40 11h48q33 0 33 33v44q0 33-33 33H40Q7 121 7 88V44q0-33 33-33Z" fill="#0a121a"/>
+    <path d="M40 7h48q33 0 33 33v43q0 33-33 33H40Q7 116 7 83V40Q7 7 40 7Z" fill="url(#case)"/>
+    <path d="M40 8h48q32 0 32 32v43q0 32-32 32H40Q8 115 8 83V40Q8 8 40 8Z" fill="none" stroke="url(#case-edge)" stroke-width="2"/>
+
+    <path d="M23 41h4m4-4h4m4-4h4" fill="none" stroke="#a4e7d9" stroke-linecap="round" stroke-width="2" opacity=".55"/>
+    <g clip-path="url(#devel-indicator)">
+        <rect x="83" y="83" width="26" height="14" fill="#ffd15c"/>
+        <path d="M84 99l10-18m1 18 10-18m1 18 10-18" fill="none" stroke="#27333a" stroke-width="4"/>
     </g>
+
+    <circle cx="79" cy="53" r="26" fill="#0a1822"/>
+    <circle cx="79" cy="49" r="25" fill="url(#mint-rim)"/>
+    <circle cx="79" cy="48" r="21" fill="url(#mint)" stroke="#225c62" stroke-opacity=".35"/>
+    <circle cx="79" cy="48" r="15" fill="none" stroke="#196569" stroke-opacity=".24"/>
+    <path d="M68 35a17 17 0 0 1 17-3" fill="none" stroke="#fff" stroke-opacity=".62" stroke-linecap="round" stroke-width="1.5"/>
+
+    <circle cx="49" cy="76" r="30" fill="#0b151f"/>
+    <circle cx="49" cy="72" r="29" fill="url(#sun-rim)"/>
+    <circle cx="49" cy="71" r="25" fill="url(#sun)" stroke="#8d3c3b" stroke-opacity=".34"/>
+    <circle cx="49" cy="71" r="19" fill="none" stroke="#97364a" stroke-opacity=".22"/>
+    <path d="M33 58a21 21 0 0 1 18-8" fill="none" stroke="#fff" stroke-opacity=".65" stroke-linecap="round" stroke-width="1.5"/>
+    <path d="M44 62.5q0-2 1.8-1L60 70q1.6 1 0 2l-14.2 8.5q-1.8 1-1.8-1Z" fill="#39252e"/>
 </svg>
