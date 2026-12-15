@@ -12,6 +12,30 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+## [2026.12] - 2026-12-15
+
+First release as Bongo, a fork of Amberol.
+
+### Added
+
+- Install script `bongo.sh` to install, update and remove Bongo in `~/.local`
+- MPRIS volume control
+- Persistent cache of song metadata
+- Translations: Catalan (Valencian), Chinese (Taiwan), Norwegian Nynorsk,
+  Telugu, Thai, Vietnamese
+
+### Changed
+
+- Rename the application from Amberol to Bongo
+- Load folders much faster: songs load in parallel, cover art on demand
+- Smaller font in the playlist rows
+- Port to gtk-rs 0.11
+- Translation updates
+
+### Removed
+
+- Flatpak manifest; Bongo is installed with `bongo.sh` instead
+
 ## [2026.1] - 2026-04-05
 
 ### Changed

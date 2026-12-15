@@ -61,6 +61,17 @@
     <control>touch</control>
   </recommends>
   <releases>
+    <release version="2026.12" date="2026-12-15">
+      <description>
+        <ul>
+          <li>First release as Bongo</li>
+          <li>Much faster loading of folders</li>
+          <li>MPRIS volume control</li>
+          <li>New install script instead of Flatpak</li>
+          <li>Translation updates</li>
+        </ul>
+      </description>
+    </release>
     <release version="2026.1" date="2026-04-05">
       <description>
         <ul>

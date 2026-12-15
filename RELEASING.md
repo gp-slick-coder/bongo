@@ -31,12 +31,13 @@ Checklist for a release.
   - [ ] **Fixed**: bug fixes, with reference
   - [ ] **Removed**: Removed features, settings, UI; **IMPORTANT**: anything
     inside this list requires a version bump
-- [ ] Update the [appdata](./data/io.github.gp_slick_coder.Bongo.appdata.xml.in.in)
+- [ ] Set the project version in [`meson.build`](./meson.build); it must
+  match the tag, `bongo.sh update` compares the two
+- [ ] Update the [appdata](./data/io.github.gp_slick_coder.Bongo.metainfo.xml.in.in)
   - [ ] New `<release>` element
   - [ ] *Optional*: new screenshots
 - [ ] `git commit -m 'Release Bongo $VERSION'`
-- [ ] `git tag -s $VERSION` (use the change log entry)
-- [ ] Bump up the project version in [`meson.build`](./meson.build)
+- [ ] `git tag -a $VERSION -m "Bongo $VERSION"`
 - [ ] `git push origin HEAD && git push origin $VERSION`
 
 Release archive
