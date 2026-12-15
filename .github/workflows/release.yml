@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026  Bongo contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Build the release archive for bongo.sh and attach it to a GitHub release.
+# Runs when a version tag is pushed (e.g. "git push origin 2026.3"), or by hand.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Build on the oldest supported system, so the binary runs on it and newer.
+    container: ubuntu:26.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config \
+            meson ninja-build gettext desktop-file-utils appstream \
+            blueprint-compiler python3 \
+            libgtk-4-dev libadwaita-1-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgstreamer-plugins-bad1.0-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v4
+
+      - name: Build archive
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          build-aux/make-release.sh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bongo-x86_64
+          path: dist/*
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          apt-get install -y --no-install-recommends gh
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Bongo $TAG" --notes "See CHANGES.md."
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

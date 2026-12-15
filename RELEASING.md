@@ -39,10 +39,16 @@ Checklist for a release.
 - [ ] Bump up the project version in [`meson.build`](./meson.build)
 - [ ] `git push origin HEAD && git push origin $VERSION`
 
-Flathub
--------
+Release archive
+---------------
 
-- [ ] Update the `io.github.gp_slick_coder.Bongo.json` manifest
-  - [ ] Change the archive URL
-  - [ ] Change the SHA256 checksum
-- [ ] `git push origin HEAD`
+Pushing the tag starts the [release workflow](./.github/workflows/release.yml).
+It builds `bongo-x86_64.tar.gz` on Ubuntu 26.04 and attaches it, with its
+SHA256 checksum, to the GitHub release for the tag. `bongo.sh` always installs
+the latest release, so nothing else needs to be updated.
+
+- [ ] Check that the workflow succeeded and the release has both files
+- [ ] Test: `./bongo.sh update`
+
+To build the archive locally: `build-aux/make-release.sh` (output in `dist/`),
+then install it with `./bongo.sh install --file dist/bongo-x86_64.tar.gz`.

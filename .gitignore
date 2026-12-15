@@ -7,3 +7,6 @@ target
 subprojects/blueprint-compiler
 
 subprojects/.wraplock
+
+/_release
+/dist

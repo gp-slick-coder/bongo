@@ -16,15 +16,30 @@ Bongo plays music, and nothing else.
 ![Full UI](./data/screenshots/bongo-full.png)
 ![Compact UI](./data/screenshots/bongo-compact.png)
 
-## Flatpak builds
+## Installation
 
-Bongo is not published on Flathub. You can build a development Flatpak
-from the manifest in this repository:
+Bongo is installed for your user (into `~/.local`) with a single script. No
+Flatpak, Snap or system packages needed:
 
-    flatpak-builder --user --install --force-clean _flatpak io.github.gp_slick_coder.Bongo.json
+```bash
+curl -fsSL https://raw.githubusercontent.com/gp-slick-coder/bongo/main/bongo.sh | bash
+```
 
-To build and run Bongo from source without Flatpak, see
-[development.md](./development.md).
+Run the same command again to update or uninstall Bongo; the script asks what
+to do. You can also call it directly:
+
+```bash
+./bongo.sh install      # install or reinstall the latest release
+./bongo.sh update       # update if a newer release exists
+./bongo.sh uninstall    # remove Bongo (add --purge to also delete settings)
+./bongo.sh status       # show the installed version
+```
+
+Requirements: Linux on x86_64 with GTK 4.19.5+, libadwaita 1.8+ and
+GStreamer, e.g. Ubuntu 26.04 or newer. The script checks this and offers to
+install missing packages with `apt`.
+
+To build and run Bongo from source, see [development.md](./development.md).
 
 ## Getting in touch
 
@@ -40,7 +55,7 @@ and issue, fix a bug, or implement a new feature.
 
 Run Bongo from your terminal using:
 
-    RUST_BACKTRACE=1 RUST_LOG=bongo=debug flatpak run io.github.gp_slick_coder.Bongo.Devel
+    RUST_BACKTRACE=1 RUST_LOG=bongo=debug bongo
 
 to obtain a full debug log.
 

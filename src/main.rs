@@ -20,7 +20,10 @@ mod volume_control;
 mod waveform_view;
 mod window;
 
-use std::env;
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 use config::{APPLICATION_ID, GETTEXT_PACKAGE, LOCALEDIR, PKGDATADIR, PROFILE};
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, setlocale, textdomain, LocaleCategory};
@@ -28,6 +31,21 @@ use gtk::{gio, glib, prelude::*};
 use log::{debug, error, LevelFilter};
 
 use self::application::Application;
+
+/// Returns `<prefix>/share` relative to the running executable, if it looks
+/// like an installed Bongo tree (`<prefix>/bin/bongo`).
+///
+/// This lets the same binary work wherever it is installed, e.g. in
+/// `~/.local`, instead of only at the prefix chosen at build time.
+fn relocated_share_dir() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let share = exe.parent()?.parent()?.join("share");
+    share
+        .join("bongo")
+        .join("bongo.gresource")
+        .is_file()
+        .then_some(share)
+}
 
 fn main() -> glib::ExitCode {
     let mut builder = pretty_env_logger::formatted_builder();
@@ -42,7 +60,15 @@ fn main() -> glib::ExitCode {
     debug!("Setting up locale data");
     setlocale(LocaleCategory::LcAll, "");
 
-    bindtextdomain(GETTEXT_PACKAGE, LOCALEDIR).expect("Unable to bind the text domain");
+    let share_dir = relocated_share_dir();
+    let locale_dir = share_dir
+        .as_ref()
+        .map(|d| d.join("locale"))
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| PathBuf::from(LOCALEDIR));
+    debug!("Using locale directory {}", locale_dir.display());
+
+    bindtextdomain(GETTEXT_PACKAGE, locale_dir).expect("Unable to bind the text domain");
     bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8")
         .expect("Unable to set the text domain encoding");
     textdomain(GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
@@ -55,8 +81,15 @@ fn main() -> glib::ExitCode {
 
     debug!("Loading resources");
     let resources = match env::var("MESON_DEVENV") {
-        Err(_) => gio::Resource::load(PKGDATADIR.to_owned() + "/bongo.gresource")
-            .expect("Unable to find bongo.gresource"),
+        Err(_) => {
+            let resource_path = share_dir
+                .as_ref()
+                .map(|d| d.join("bongo").join("bongo.gresource"))
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| Path::new(PKGDATADIR).join("bongo.gresource"));
+            debug!("Loading {}", resource_path.display());
+            gio::Resource::load(&resource_path).expect("Unable to find bongo.gresource")
+        }
         Ok(_) => match env::current_exe() {
             Ok(path) => {
                 let mut resource_path = path;

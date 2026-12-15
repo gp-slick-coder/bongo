@@ -10,12 +10,6 @@ SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = ".gitlab-ci.yml"
-precedence = "aggregate"
-SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
-SPDX-License-Identifier = "CC0-1.0"
-
-[[annotations]]
 path = "bongo.doap"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Sophie Herold"
@@ -29,12 +23,6 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
 path = ["README.md", "CONTRIBUTING.md", "CHANGES.md", "RELEASING.md"]
-precedence = "aggregate"
-SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
-SPDX-License-Identifier = "CC0-1.0"
-
-[[annotations]]
-path = "io.github.gp_slick_coder.Bongo.json"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2022  Emmanuele Bassi"
 SPDX-License-Identifier = "CC0-1.0"
