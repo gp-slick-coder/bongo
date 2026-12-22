@@ -40,14 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/gp-slick-coder/bongo/main/bongo.sh 
 ```
 
 Run the same command again to update or uninstall Bongo; the script asks what
-to do. You can also call it directly:
-
-```bash
-./bongo.sh install      # install or reinstall the latest release
-./bongo.sh update       # update if a newer release exists
-./bongo.sh uninstall    # remove Bongo (add --purge to also delete settings)
-./bongo.sh status       # show the installed version
-```
+to do.
 
 Use either the package or the script: if both are installed, the version in
 `~/.local` is the one that starts.
