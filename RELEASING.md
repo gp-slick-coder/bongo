@@ -25,7 +25,9 @@ Release
 
 Checklist for a release.
 
-- [ ] Update the [change log](./CHANGES.md)
+- [ ] Update the [change log](./CHANGES.md); the section of the version becomes
+  the description of the GitHub release
+  - [ ] Rename `[unreleased]` to `[$VERSION] - $DATE`
   - [ ] **Added**: New features, settings, UI, translations
   - [ ] **Changed**: UI updates, improvements, translation updates
   - [ ] **Fixed**: bug fixes, with reference
@@ -40,16 +42,20 @@ Checklist for a release.
 - [ ] `git tag -a $VERSION -m "Bongo $VERSION"`
 - [ ] `git push origin HEAD && git push origin $VERSION`
 
-Release archive
----------------
+Release files
+-------------
 
 Pushing the tag starts the [release workflow](./.github/workflows/release.yml).
-It builds `bongo-x86_64.tar.gz` on Ubuntu 26.04 and attaches it, with its
-SHA256 checksum, to the GitHub release for the tag. `bongo.sh` always installs
-the latest release, so nothing else needs to be updated.
+It builds `bongo-x86_64.tar.gz` and `bongo-amd64.deb` on Ubuntu 26.04 and
+attaches them, with the SHA256 checksum of the archive, to the GitHub release
+for the tag. It fails if `CHANGES.md` has no section for the version.
+`bongo.sh` always installs the latest release, so nothing else needs to be
+updated.
 
-- [ ] Check that the workflow succeeded and the release has both files
+- [ ] Check that the workflow succeeded and the release has all three files
 - [ ] Test: `./bongo.sh update`
 
-To build the archive locally: `build-aux/make-release.sh` (output in `dist/`),
+To preview the description: `build-aux/release-notes.sh $VERSION`
+
+To build the files locally: `build-aux/make-release.sh` (output in `dist/`),
 then install it with `./bongo.sh install --file dist/bongo-x86_64.tar.gz`.

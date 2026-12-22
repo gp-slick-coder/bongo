@@ -18,8 +18,22 @@ Bongo plays music, and nothing else.
 
 ## Installation
 
-Bongo is installed for your user (into `~/.local`) with a single script. No
-Flatpak, Snap or system packages needed:
+### Debian package
+
+On Ubuntu 26.04 or newer (x86_64), download
+[bongo-amd64.deb](https://github.com/gp-slick-coder/bongo/releases/latest/download/bongo-amd64.deb)
+and open it with App Center, or install it from a terminal:
+
+```bash
+sudo apt install ./bongo-amd64.deb
+```
+
+The package does not update itself. To update, install the package of the
+newer release the same way.
+
+### Install script
+
+The script installs Bongo for your user only (into `~/.local`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gp-slick-coder/bongo/main/bongo.sh | bash
@@ -34,6 +48,9 @@ to do. You can also call it directly:
 ./bongo.sh uninstall    # remove Bongo (add --purge to also delete settings)
 ./bongo.sh status       # show the installed version
 ```
+
+Use either the package or the script: if both are installed, the version in
+`~/.local` is the one that starts.
 
 Requirements: Linux on x86_64 with GTK 4.19.5+, libadwaita 1.8+ and
 GStreamer, e.g. Ubuntu 26.04 or newer. The script checks this and offers to
