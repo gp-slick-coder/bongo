@@ -3,7 +3,7 @@
 #
 # Build the release archive for bongo.sh and the Debian package, and attach them
 # to a GitHub release that describes the changes.
-# Runs when a version tag is pushed (e.g. "git push origin 2026.3"), or by hand.
+# Runs when a version tag is pushed (e.g. "git push origin 2027.01.05"), or by hand.
 
 name: Release
 

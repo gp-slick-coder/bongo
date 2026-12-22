@@ -23,6 +23,10 @@ QA Plan
 Release
 -------
 
+The version is the date of the release, as `YYYY.MM.DD`: a release on
+5 January 2027 is `2027.01.05`. For a second release on the same day, add a
+number: `2027.01.05.1`.
+
 Checklist for a release.
 
 - [ ] Update the [change log](./CHANGES.md); the section of the version becomes
