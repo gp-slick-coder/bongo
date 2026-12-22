@@ -439,6 +439,10 @@ msgstr "_Ordner hinzufügen"
 msgid "Open Folder"
 msgstr "Ordner öffnen"
 
+#: src/window.rs:455
+msgid "_Remove"
+msgstr "_Entfernen"
+
 #: src/window.rs:512
 msgid "No available song found"
 msgstr "Kein vorhandener Titel gefunden"

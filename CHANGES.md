@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Context menu in the playlist, to remove a song without interrupting playback
+
 ### Changed
 
 ### Fixed
+
+- Keep the shuffled order and the place in the playlist when removing songs
 
 ### Removed
 

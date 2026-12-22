@@ -387,7 +387,7 @@ impl Window {
     // ignores gtk-titlebar-right-click, so claim the click before it gets there.
     fn setup_right_click(&self) {
         let gesture = gtk::GestureClick::builder()
-            .name("block-window-menu")
+            .name("right-click")
             .button(gdk::BUTTON_SECONDARY)
             .propagation_phase(gtk::PropagationPhase::Capture)
             .build();
@@ -398,6 +398,17 @@ impl Window {
                 // These widgets have a right click behaviour of their own
                 let mut widget = this.pick(x, y, gtk::PickFlags::DEFAULT);
                 while let Some(w) = widget {
+                    // The row does not cover the padding of its list item
+                    let row = w
+                        .downcast_ref::<QueueRow>()
+                        .cloned()
+                        .or_else(|| w.first_child().and_downcast::<QueueRow>());
+                    if let Some(row) = row {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                        this.show_song_menu(&row, x, y);
+                        return;
+                    }
+
                     if w.is::<gtk::Text>()
                         || w.is::<WaveformView>()
                         || w.downcast_ref::<gtk::Label>()
@@ -411,6 +422,64 @@ impl Window {
             }
         ));
         self.add_controller(gesture);
+    }
+
+    // Shows the context menu of a song in the playlist; the coordinates are
+    // relative to the window
+    fn show_song_menu(&self, row: &QueueRow, x: f64, y: f64) {
+        let Some(song) = row.song() else {
+            return;
+        };
+
+        let remove_action = gio::ActionEntry::builder("remove")
+            .activate(clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_: &gio::SimpleActionGroup, _, _| {
+                    if let Some(player) = this.player() {
+                        let queue = player.queue();
+                        // Only remove the song from the queue: if it is
+                        // playing, it plays until its end
+                        queue.remove_song(&song);
+                        this.update_selected_count();
+                        utils::store_playlist(queue);
+                    }
+                }
+            ))
+            .build();
+        let actions = gio::SimpleActionGroup::new();
+        actions.add_action_entries([remove_action]);
+        row.insert_action_group("song", Some(&actions));
+
+        let menu = gio::Menu::new();
+        menu.append(Some(&i18n("_Remove")), Some("song.remove"));
+
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(row);
+        if let Some(point) = self.compute_point(row, &gtk::graphene::Point::new(x as f32, y as f32))
+        {
+            popover.set_pointing_to(Some(&gdk::Rectangle::new(
+                point.x() as i32,
+                point.y() as i32,
+                1,
+                1,
+            )));
+        }
+        popover.connect_closed(|popover| {
+            // The menu item is only activated after the popover is closed
+            glib::idle_add_local_once(clone!(
+                #[weak]
+                popover,
+                move || {
+                    if popover.parent().is_some() {
+                        popover.unparent();
+                    }
+                }
+            ));
+        });
+        popover.popup();
     }
 
     fn setup_waveform(&self) {
@@ -617,7 +686,8 @@ impl Window {
                     }
                 } else if let Some(player) = win.player() {
                     let queue = player.queue();
-                    let was_empty = queue.is_empty();
+                    // A song removed from the queue can still be playing
+                    let was_empty = queue.is_empty() && player.state().current_song().is_none();
 
                     // Bulk add to avoid hammering the UI with list model updates
                     queue.add_songs(&songs);
@@ -810,7 +880,13 @@ impl Window {
                     self,
                     move |queue, _| {
                         debug!("queue.n_songs() = {}", queue.n_songs());
-                        if queue.is_empty() {
+                        // The current song can still play after it was removed
+                        // from the queue
+                        let has_song = win
+                            .player()
+                            .is_some_and(|p| p.state().current_song().is_some());
+
+                        if queue.is_empty() && !has_song {
                             win.set_initial_state();
                             win.reset_queue();
                         } else {
@@ -819,10 +895,13 @@ impl Window {
 
                             win.action_set_enabled("win.play", true);
                             win.action_set_enabled("win.previous", true);
-                            win.action_set_enabled("win.next", queue.n_songs() > 1);
+                            win.action_set_enabled(
+                                "win.next",
+                                queue.n_songs() > 1 || queue.current_song_index().is_none(),
+                            );
                         }
 
-                        if queue.n_songs() == 1 {
+                        if queue.n_songs() == 1 && !has_song {
                             if let Some(p) = win.player() {
                                 p.skip_next();
                             }
@@ -853,7 +932,9 @@ impl Window {
                     #[weak(rename_to = win)]
                     self,
                     move |queue, _| {
-                        if queue.is_last_song() {
+                        if queue.is_empty() {
+                            win.action_set_enabled("win.next", false);
+                        } else if queue.is_last_song() {
                             match queue.repeat_mode() {
                                 RepeatMode::Consecutive => {
                                     win.action_set_enabled("win.next", false);
@@ -1350,7 +1431,7 @@ impl Window {
         if let Some(player) = self.player() {
             let queue = player.queue();
             let n_songs = queue.n_songs();
-            if let Some(current) = queue.current_song_index() {
+            if let Some(current) = queue.current_or_next_index() {
                 let mut remaining_time = 0;
                 for pos in 0..n_songs {
                     let song = queue.song_at(pos).unwrap();

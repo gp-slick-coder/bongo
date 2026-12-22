@@ -115,6 +115,12 @@ impl ShuffleListModel {
                 #[strong(rename_to = this)]
                 self,
                 move |_, position, removed, added| {
+                    if removed == 1 && added == 0 {
+                        let shuffled_pos = this.forget_position(position);
+                        this.items_changed(shuffled_pos, 1, 0);
+                        return;
+                    }
+
                     if let Some(ref shuffle) = *this.imp().shuffle.borrow() {
                         if let Some(shuffled_pos) = shuffle.get(position as usize) {
                             this.items_changed(*shuffled_pos, removed, added);
@@ -130,6 +136,24 @@ impl ShuffleListModel {
         }
 
         self.notify("model");
+    }
+
+    // Drops an item removed from the underlying model from the shuffled order,
+    // keeping the order of the other items. Returns the shuffled position the
+    // item had.
+    fn forget_position(&self, position: u32) -> u32 {
+        if let Some(ref mut shuffle) = *self.imp().shuffle.borrow_mut() {
+            // Items added after shuffling are not part of the shuffled order
+            if let Some(shuffled_pos) = shuffle.iter().position(|p| *p == position) {
+                shuffle.remove(shuffled_pos);
+                for p in shuffle.iter_mut().filter(|p| **p > position) {
+                    *p -= 1;
+                }
+                return shuffled_pos as u32;
+            }
+        }
+
+        position
     }
 
     pub fn shuffled(&self) -> bool {

@@ -265,7 +265,8 @@ impl AudioPlayer {
     }
 
     pub fn toggle_play(&self) {
-        if self.queue.is_empty() {
+        // The current song can be missing from the queue, if it was removed
+        if self.queue.is_empty() && self.state.current_song().is_none() {
             return;
         }
 
@@ -342,6 +343,11 @@ impl AudioPlayer {
 
     pub fn skip_next(&self) {
         if self.queue.is_empty() {
+            // The current song was the last one, and it was removed from the
+            // queue while playing
+            if self.state.current_song().is_some() {
+                self.clear_queue();
+            }
             return;
         }
 
@@ -549,16 +555,19 @@ impl AudioPlayer {
         cover_cache.clear();
     }
 
+    /// Removes a song from the queue, and skips it if it is the current one.
+    ///
+    /// Use [`Queue::remove_song`] to let the current song play until its end.
     pub fn remove_song(&self, song: &Song) {
         if song.playing() {
+            if self.queue.n_songs() == 1 {
+                self.clear_queue();
+                return;
+            }
             self.skip_next();
         }
 
         self.queue.remove_song(song);
-
-        if self.queue.is_empty() {
-            self.state.set_current_song(None);
-        }
     }
 
     pub fn set_replaygain(&self, replaygain: ReplayGainMode) {

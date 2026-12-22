@@ -363,6 +363,14 @@ impl Song {
         TagCache::save();
     }
 
+    #[cfg(test)]
+    pub fn for_uri(uri: &str) -> Self {
+        Self::from_data(SongData {
+            file: gio::File::for_uri(uri),
+            ..Default::default()
+        })
+    }
+
     pub fn empty() -> Self {
         glib::Object::new()
     }
