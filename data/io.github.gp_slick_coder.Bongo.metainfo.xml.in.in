@@ -61,6 +61,16 @@
     <control>touch</control>
   </recommends>
   <releases>
+    <release version="2026.12.1" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Remove songs from the playlist with a right click</li>
+          <li>Keep the shuffled order when removing songs</li>
+          <li>No more window menu on right click</li>
+          <li>Debian package</li>
+        </ul>
+      </description>
+    </release>
     <release version="2026.12" date="2026-12-15">
       <description>
         <ul>

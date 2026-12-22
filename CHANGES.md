@@ -6,10 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.1] - 2026-12-22
+
+### Added
+
 - Context menu in the playlist, to remove a song without interrupting playback
 - Debian package, to install Bongo with App Center or `apt`
-
-### Changed
 
 ### Fixed
 
