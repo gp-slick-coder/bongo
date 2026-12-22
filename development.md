@@ -32,3 +32,11 @@ Für ausführliche Logs starte stattdessen mit:
 ```bash
 RUST_LOG=bongo=debug ./src/bongo
 ```
+
+## How to obtain debugging information
+
+Run Bongo from your terminal using:
+
+    RUST_BACKTRACE=1 RUST_LOG=bongo=debug bongo
+
+to obtain a full debug log.

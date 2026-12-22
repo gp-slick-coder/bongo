@@ -56,18 +56,8 @@ To build and run Bongo from source, see [development.md](./development.md).
 If you have questions about Bongo, please open an issue on
 [GitHub](https://github.com/gp-slick-coder/bongo/issues).
 
-## Contributing
 
-Please, see the [contribution guide](./CONTRIBUTING.md) if you wish to report
-and issue, fix a bug, or implement a new feature.
 
-## How to obtain debugging information
-
-Run Bongo from your terminal using:
-
-    RUST_BACKTRACE=1 RUST_LOG=bongo=debug bongo
-
-to obtain a full debug log.
 
 ## Copyright and licensing
 
