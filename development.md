@@ -1,33 +1,33 @@
-# Entwicklung
+# Development
 
-Bongo lokal aus dem Quellcode bauen und starten (getestet unter Ubuntu 26.10).
+Build and run Bongo locally from source (tested on Ubuntu 26.10).
 
-## Einmalig einrichten
+## One-time setup
 
-Im Projektordner (in einem Terminal, in dem Rust verfügbar ist):
+In the project folder (in a terminal where Rust is available):
 
 ```bash
 meson setup --wipe _builddir -Dprofile=development
 ```
 
-## Bauen
+## Build
 
 ```bash
 meson compile -C _builddir
 ```
 
-Der erste Build dauert ein paar Minuten. Nach jeder Code-Änderung reicht dieser Befehl.
+The first build takes a few minutes. After each code change, this command is all you need.
 
-## Starten
+## Run
 
 ```bash
 meson devenv -C _builddir
 ./src/bongo
 ```
 
-`meson devenv` öffnet eine eigene Shell. Mit `exit` verlässt du sie wieder.
+`meson devenv` opens its own shell. Use `exit` to leave it.
 
-Für ausführliche Logs starte stattdessen mit:
+For verbose logs, start it with this instead:
 
 ```bash
 RUST_LOG=bongo=debug ./src/bongo
