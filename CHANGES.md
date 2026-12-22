@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
 
 ### Removed
 
+- Window menu on right click
+
 ## [2026.12] - 2026-12-15
 
 First release as Bongo, a fork of Amberol.

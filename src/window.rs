@@ -337,6 +337,7 @@ impl Window {
             .property("application", application)
             .build();
 
+        win.setup_right_click();
         win.setup_waveform();
         win.setup_actions();
         win.setup_playlist();
@@ -379,6 +380,37 @@ impl Window {
                     .expect("Unable to store setting");
             })
             .build()])
+    }
+
+    // The whole window is a drag handle, so GTK asks the compositor to open its
+    // window menu on a right click anywhere in the UI. On Wayland that request
+    // ignores gtk-titlebar-right-click, so claim the click before it gets there.
+    fn setup_right_click(&self) {
+        let gesture = gtk::GestureClick::builder()
+            .name("block-window-menu")
+            .button(gdk::BUTTON_SECONDARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        gesture.connect_pressed(clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |gesture, _, x, y| {
+                // These widgets have a right click behaviour of their own
+                let mut widget = this.pick(x, y, gtk::PickFlags::DEFAULT);
+                while let Some(w) = widget {
+                    if w.is::<gtk::Text>()
+                        || w.is::<WaveformView>()
+                        || w.downcast_ref::<gtk::Label>()
+                            .is_some_and(|l| l.is_selectable())
+                    {
+                        return;
+                    }
+                    widget = w.parent();
+                }
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        ));
+        self.add_controller(gesture);
     }
 
     fn setup_waveform(&self) {
