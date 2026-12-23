@@ -29,7 +29,7 @@ jobs:
             ca-certificates curl git build-essential pkg-config \
             meson ninja-build gettext desktop-file-utils appstream \
             blueprint-compiler python3 \
-            libgtk-4-dev libadwaita-1-dev \
+            libgtk-4-dev libadwaita-1-dev libsoup-3.0-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libgstreamer-plugins-bad1.0-dev
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal

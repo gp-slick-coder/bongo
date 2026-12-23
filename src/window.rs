@@ -21,7 +21,7 @@ use crate::{
     },
     config::APPLICATION_ID,
     drag_overlay::DragOverlay,
-    i18n::{i18n, i18n_k, ni18n_f, ni18n_k},
+    i18n::{i18n, i18n_f, i18n_k, ni18n_f, ni18n_k},
     playback_control::PlaybackControl,
     playlist_view::PlaylistView,
     queue_row::QueueRow,
@@ -98,6 +98,7 @@ mod imp {
         pub notify_nsongs_id: RefCell<Option<glib::SignalHandlerId>>,
         pub notify_current_id: RefCell<Option<glib::SignalHandlerId>>,
         pub notify_peaks_id: RefCell<Option<glib::SignalHandlerId>>,
+        pub notify_output_ids: RefCell<Vec<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -267,6 +268,7 @@ mod imp {
                 notify_nsongs_id: RefCell::new(None),
                 notify_current_id: RefCell::new(None),
                 notify_peaks_id: RefCell::new(None),
+                notify_output_ids: RefCell::default(),
             }
         }
     }
@@ -340,6 +342,7 @@ impl Window {
         win.setup_right_click();
         win.setup_waveform();
         win.setup_actions();
+        win.setup_output_search();
         win.setup_playlist();
         win.setup_drop_target();
         win.setup_provider();
@@ -379,7 +382,108 @@ impl Window {
                     .set_boolean("enable-recoloring", enable_recoloring)
                     .expect("Unable to store setting");
             })
-            .build()])
+            .build()]);
+
+        // The target is the unique device name, or empty for this computer
+        self.add_action_entries([gio::ActionEntry::builder("output")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .state("".to_variant())
+            .activate(|this: &Window, _, param| {
+                let udn = param.and_then(|p| p.get::<String>()).unwrap_or_default();
+                if let Some(player) = this.player() {
+                    player.select_output(Some(udn.as_str()).filter(|u| !u.is_empty()));
+                }
+            })
+            .build()]);
+    }
+
+    /// Searches for renderers, for as long as the menu is open.
+    fn setup_output_search(&self) {
+        let button = self.imp().playback_control.menu_button();
+        button.connect_active_notify(clone!(
+            #[weak(rename_to = win)]
+            self,
+            move |button| {
+                if !button.is_active() {
+                    return;
+                }
+                if let Some(player) = win.player() {
+                    player.search_renderers();
+                }
+                glib::timeout_add_seconds_local(
+                    60,
+                    clone!(
+                        #[weak]
+                        win,
+                        #[weak]
+                        button,
+                        #[upgrade_or]
+                        glib::ControlFlow::Break,
+                        move || {
+                            if !button.is_active() {
+                                return glib::ControlFlow::Break;
+                            }
+                            if let Some(player) = win.player() {
+                                player.search_renderers();
+                            }
+                            glib::ControlFlow::Continue
+                        }
+                    ),
+                );
+            }
+        ));
+    }
+
+    fn update_output_menu(&self) {
+        let Some(player) = self.player() else {
+            return;
+        };
+        let state = player.state();
+        let last = self.imp().settings.string("last-renderer");
+        let mut renderers = state.renderers();
+        // The one used last comes first
+        renderers.sort_by_key(|r| r.udn != last);
+
+        let active = state.output();
+        let items: Vec<(String, String)> = renderers
+            .into_iter()
+            .map(|r| {
+                let name = if r.udn == last && active.is_none() {
+                    i18n_f("{} (last used)", &[&r.name])
+                } else {
+                    r.name
+                };
+                (name, r.udn)
+            })
+            .collect();
+        let placeholder = if state.searching() {
+            i18n("Searching…")
+        } else {
+            i18n("No devices found")
+        };
+        self.imp()
+            .playback_control
+            .set_outputs(&items, &placeholder);
+    }
+
+    fn update_output(&self) {
+        let Some(player) = self.player() else {
+            return;
+        };
+        let state = player.state();
+
+        if let Some(action) = self
+            .lookup_action("output")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_state(&state.output().unwrap_or_default().to_variant());
+        }
+        self.imp()
+            .playback_control
+            .set_output_name(state.output_name().as_deref());
+        // ReplayGain would have to change the audio data
+        self.action_set_enabled("win.replaygain", player.replaygain_available());
+        self.update_output_menu();
     }
 
     // The whole window is a drag handle, so GTK asks the compositor to open its
@@ -846,6 +950,38 @@ impl Window {
                 )
                 .sync_create()
                 .build();
+
+            // Not all renderers have a volume, and it takes a moment until
+            // we know it
+            let volume_control = imp.playback_control.volume_control();
+            state
+                .bind_property("has-volume", &volume_control, "visible")
+                .sync_create()
+                .build();
+            state
+                .bind_property("volume-known", &volume_control, "sensitive")
+                .sync_create()
+                .build();
+
+            self.update_output();
+            let notify_output_id = state.connect_notify_local(
+                Some("output-name"),
+                clone!(
+                    #[weak(rename_to = win)]
+                    self,
+                    move |_, _| win.update_output()
+                ),
+            );
+            let notify_renderers_id = state.connect_notify_local(
+                Some("n-renderers"),
+                clone!(
+                    #[weak(rename_to = win)]
+                    self,
+                    move |_, _| win.update_output_menu()
+                ),
+            );
+            imp.notify_output_ids
+                .replace(vec![notify_output_id, notify_renderers_id]);
         }
     }
 
@@ -863,6 +999,9 @@ impl Window {
                 state.disconnect(id);
             }
             if let Some(id) = self.imp().notify_cover_id.take() {
+                state.disconnect(id);
+            }
+            for id in self.imp().notify_output_ids.take() {
                 state.disconnect(id);
             }
         }
@@ -1615,6 +1754,8 @@ impl Window {
 
     pub fn add_toast(&self, msg: String) {
         let toast = adw::Toast::new(&msg);
+        // Song titles can contain anything
+        toast.set_use_markup(false);
         self.imp().toast_overlay.add_toast(toast);
     }
 

@@ -226,53 +226,49 @@ impl Queue {
         None
     }
 
-    pub fn next_song(&self) -> Option<Song> {
-        let store = &self.imp().model;
-
-        let n_songs = store.n_items();
+    /// The position of the song that comes after the current one.
+    fn next_index(&self) -> Option<u32> {
+        let n_songs = self.n_songs();
         if n_songs == 0 {
             return None;
         }
 
-        let repeat_mode = self.imp().repeat_mode.get();
+        let repeat_mode = self.repeat_mode();
         if let Some(current) = self.current_song_index() {
-            let next: Option<u32> = match repeat_mode {
-                RepeatMode::Consecutive if current < n_songs - 1 => Some(current + 1),
-                RepeatMode::Consecutive if current == n_songs - 1 => None,
+            match repeat_mode {
                 RepeatMode::RepeatOne => Some(current),
-                RepeatMode::RepeatAll if current < n_songs - 1 => Some(current + 1),
-                RepeatMode::RepeatAll if current == n_songs - 1 => Some(0),
-                _ => None,
-            };
-
-            if let Some(next) = next {
-                self.set_current_pos(Some(next));
-                self.notify("current");
-                self.song_at(next)
-            } else {
-                self.set_current_pos(None);
-                self.notify("current");
-                None
+                _ if current + 1 < n_songs => Some(current + 1),
+                RepeatMode::RepeatAll => Some(0),
+                RepeatMode::Consecutive => None,
             }
         } else if let Some(next) = self.imp().next_pos.get() {
             // The current song was removed: continue with the one after it
-            let next = if next < n_songs {
+            if next < n_songs {
                 Some(next)
             } else if repeat_mode == RepeatMode::Consecutive {
                 None
             } else {
                 Some(0)
-            };
-
-            self.set_current_pos(next);
-            self.notify("current");
-            next.and_then(|pos| self.song_at(pos))
+            }
         } else {
-            // Return the first song
-            self.set_current_pos(Some(0));
-            self.notify("current");
-            self.song_at(0)
+            Some(0)
         }
+    }
+
+    /// The song [`Queue::next_song`] would go to, without going there.
+    pub fn peek_next_song(&self) -> Option<Song> {
+        self.next_index().and_then(|pos| self.song_at(pos))
+    }
+
+    pub fn next_song(&self) -> Option<Song> {
+        if self.is_empty() {
+            return None;
+        }
+
+        let next = self.next_index();
+        self.set_current_pos(next);
+        self.notify("current");
+        next.and_then(|pos| self.song_at(pos))
     }
 
     pub fn repeat_mode(&self) -> RepeatMode {
@@ -446,6 +442,24 @@ mod tests {
         queue.skip_song(1);
         queue.remove_song(&songs[1]);
         assert_eq!(queue.next_song(), Some(songs[0].clone()));
+    }
+
+    #[test]
+    fn peek_matches_next() {
+        for mode in [
+            RepeatMode::Consecutive,
+            RepeatMode::RepeatAll,
+            RepeatMode::RepeatOne,
+        ] {
+            let (queue, _) = queue(3);
+            queue.set_repeat_mode(mode);
+            for _ in 0..5 {
+                let current = queue.current_song_index();
+                let peeked = queue.peek_next_song();
+                assert_eq!(queue.current_song_index(), current);
+                assert_eq!(queue.next_song(), peeked);
+            }
+        }
     }
 
     #[test]

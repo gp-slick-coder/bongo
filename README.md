@@ -16,6 +16,30 @@ Bongo plays music, and nothing else.
 ![Full UI](./data/screenshots/bongo-full.png)
 ![Compact UI](./data/screenshots/bongo-compact.png)
 
+## Playing on other devices
+
+Bongo can play on UPnP/DLNA renderers in your network, such as network
+players, AV receivers, or foobar2000 with its UPnP renderer component. Select
+one in the main menu, under *Output Device*.
+
+The renderer fetches the original file from Bongo. Nothing is converted, so
+
+- ReplayGain is not available: it would have to change the audio data
+- songs in a format the renderer does not support are skipped
+- the computer has to stay on, with Bongo running, while the music plays
+
+The volume control changes the volume of the renderer.
+
+If no devices are found, or a device does not start to play, a firewall may be
+in the way. Bongo uses port 8099, for TCP and UDP. With `ufw`, this opens it
+for the local network (change the address to match yours):
+
+```bash
+sudo ufw allow from 192.168.0.0/24 to any port 8099
+```
+
+If port 8099 is already in use, Bongo takes another one.
+
 ## Installation
 
 ### Debian package

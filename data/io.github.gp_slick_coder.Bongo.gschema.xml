@@ -21,5 +21,9 @@
 	  <key name="background-play" type="b">
 	    <default>true</default>
 	  </key>
+	  <key name="last-renderer" type="s">
+	    <default>''</default>
+	    <summary>The unique device name of the UPnP renderer used last</summary>
+	  </key>
 	</schema>
 </schemalist>

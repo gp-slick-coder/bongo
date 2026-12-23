@@ -12,6 +12,8 @@ planned: file → HTTP server in Bongo → renderer
 Bongo stays the remote control: queue, shuffle, repeat, seeking, volume, cover
 and media keys (MPRIS) keep working as they do now.
 
+**Status (2026-12-24): steps 0 to 8 are done.** See [Results](#results).
+
 ## Findings
 
 ### In Bongo
@@ -108,6 +110,24 @@ a large file from sshfs in chunks, without filling the memory?
 
 Done when: a file of several hundred MB arrives unchanged, also as ranges, and
 the memory use stays flat. If not, choose another HTTP server before step 1.
+
+**Result (2026-12-23): it works, `soup3` stays.** Tested over the loopback
+interface with `curl`, not yet with a renderer:
+
+- A 600 MB file and a 550 MB FLAC from sshfs arrived unchanged, the first one
+  also when assembled from ranges. The sshfs file took 5.7 s.
+- The memory use stayed at about 11 MB, also with three downloads at once.
+- libsoup does not touch a `206` answer that has its own `Content-Range`.
+- With a slow client, only slightly more than it received was read. After it
+  disconnected, the reading stopped.
+
+For step 3:
+
+- `soup3` needs the feature `v3_2` for `pause()` and `unpause()` on a message,
+  so `meson.build` must ask for `libsoup-3.0 >= 3.2`.
+- Per chunk (256 KB): read, `append_bytes()`, `unpause()`, wait for
+  `wrote-chunk`. Also listen for `disconnected` and `finished`, or the task
+  waits forever after an abort.
 
 ### Step 1: Split the backend from the player
 
@@ -318,3 +338,30 @@ Step 0 first, because it can change the choice of library. Then steps 1 to 4,
 with the renderer chosen by an environment variable. That proves the hard part,
 playback on a real device, before any UI work. Then 5, 6 and 8 for a release,
 and 7 after that.
+
+## Results
+
+Tested on 2026-12-24 with foobar2000 (muted), upmpdcli with a private mpd, and
+a small fake renderer for the error cases.
+
+Works on foobar2000: FLAC 44.1/16 and 96/24, WAV, MP3, M4A, Ogg, a 550 MB FLAC
+from sshfs, seeking, pausing, volume, cover, gapless playback, the end of the
+queue, skipping an unsupported format (raw AAC), being taken over by another
+app, and stopping the renderer when Bongo quits.
+
+Works on upmpdcli: the same controls, pausing and stopping from outside,
+changing the volume on the device, repeat, and skipping quickly.
+
+Checked with the fake renderer: songs it refuses (Bongo stops after three), a
+renderer that never fetches the file (the message names the firewall), and one
+that stops answering (back to "This Computer" after 14 s, paused).
+
+Decisions made on the way:
+
+- Port 8099, for the file server (TCP) and the search (UDP). If it is taken,
+  a free one is used.
+- An unsupported song is skipped with a message. After three failures in a row
+  the playback stops.
+
+Not tested: listening to it, the bit depth foobar2000 shows, a whole album in
+one go, using the menu with the keyboard only, and other renderers.

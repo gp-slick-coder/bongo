@@ -141,6 +141,7 @@ fetch_archive() { # extracts into $TMP_DIR, prints the "bongo" directory
 APT_PACKAGES=(
     libgtk-4-1
     libadwaita-1-0
+    libsoup-3.0-0
     gstreamer1.0-plugins-base
     gstreamer1.0-plugins-good
     gstreamer1.0-plugins-bad

@@ -523,6 +523,46 @@ msgstr "Aktuell wird »{title}« von »{artist}« wiedergegeben"
 msgid "Unable to open folder"
 msgstr "Ordner konnte nicht geöffnet werden"
 
+#: src/playback_control.rs
+msgid "_Output Device"
+msgstr "_Ausgabegerät"
+
+#: src/playback_control.rs
+msgid "_This Computer"
+msgstr "_Dieser Rechner"
+
+#: src/playback_control.rs
+msgid "Main Menu – Playing on {}"
+msgstr "Hauptmenü – Wiedergabe auf {}"
+
+#: src/window.rs
+msgid "{} (last used)"
+msgstr "{} (zuletzt verwendet)"
+
+#: src/window.rs
+msgid "Searching…"
+msgstr "Suche läuft …"
+
+#: src/window.rs
+msgid "No devices found"
+msgstr "Keine Geräte gefunden"
+
+#: src/audio/player.rs
+msgid "{} does not support the format of “{}”"
+msgstr "{} unterstützt das Format von „{}“ nicht"
+
+#: src/audio/player.rs
+msgid "{} is unable to play “{}”"
+msgstr "{} kann „{}“ nicht abspielen"
+
+#: src/audio/player.rs
+msgid "{} can not reach this computer. A firewall may block port {}"
+msgstr "{} kann diesen Rechner nicht erreichen. Vielleicht blockiert eine Firewall den Port {}"
+
+#: src/audio/player.rs
+msgid "{} is not reachable"
+msgstr "{} ist nicht erreichbar"
+
 #~ msgid "_Cancel"
 #~ msgstr "A_bbrechen"
 

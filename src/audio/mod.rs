@@ -37,6 +37,9 @@
 //
 // Playback actions are proxied to the AudioPlayer object from the controllers.
 
+mod backend;
+pub use backend::{Backend, BackendEvent, Session, Track};
+
 mod controller;
 pub use controller::Controller;
 
@@ -57,12 +60,11 @@ mod shuffle;
 mod song;
 mod state;
 mod tag_cache;
+pub mod upnp;
 mod waveform_generator;
 pub mod workers;
 
-pub use player::{
-    AudioPlayer, PlaybackAction, PlaybackState, RepeatMode, ReplayGainMode, SeekDirection,
-};
+pub use player::{AudioPlayer, PlaybackAction, PlaybackState, RepeatMode, ReplayGainMode};
 pub use queue::Queue;
 pub use shuffle::ShuffleListModel;
 pub use song::Song;

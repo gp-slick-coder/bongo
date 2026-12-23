@@ -8,6 +8,7 @@ src/gtk/shortcuts-dialog.blp
 src/gtk/window.blp
 src/application.rs
 src/audio/inhibit_controller.rs
+src/audio/player.rs
 src/audio/song.rs
 src/cover_picture.rs
 src/playback_control.rs

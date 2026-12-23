@@ -22,6 +22,7 @@ use crate::{
 
 pub enum ApplicationAction {
     Present,
+    Toast(String),
 }
 
 mod imp {
@@ -86,6 +87,11 @@ mod imp {
             self.parent_startup();
 
             gtk::Window::set_default_icon_name(APPLICATION_ID);
+        }
+
+        fn shutdown(&self) {
+            self.player.shutdown();
+            self.parent_shutdown();
         }
 
         fn activate(&self) {
@@ -176,7 +182,11 @@ impl Application {
     fn process_action(&self, action: ApplicationAction) -> glib::ControlFlow {
         match action {
             ApplicationAction::Present => self.present_main_window(),
-            // _ => debug!("Received action {:?}", action),
+            ApplicationAction::Toast(message) => {
+                if let Some(window) = self.active_window().and_downcast::<Window>() {
+                    window.add_toast(message);
+                }
+            } // _ => debug!("Received action {:?}", action),
         }
 
         glib::ControlFlow::Continue

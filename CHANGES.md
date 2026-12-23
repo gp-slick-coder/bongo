@@ -6,9 +6,15 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- Play on UPnP/DLNA renderers in the network, with the new *Output Device* menu.
+  The renderer gets the original file, byte for byte; seeking, volume, gapless
+  playback, cover art and media keys keep working
+
 ### Changed
 
 ### Fixed
+
+- Do not start the first song for a moment at the end of the playlist
 
 ### Removed
 

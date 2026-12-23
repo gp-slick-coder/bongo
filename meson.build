@@ -10,6 +10,7 @@ project('bongo', 'rust',
 
 dependency('gtk4', version: '>= 4.19.5')
 dependency('libadwaita-1', version: '>= 1.8.rc')
+dependency('libsoup-3.0', version: '>= 3.2')
 dependency('gstreamer-1.0', version: '>= 1.20')
 dependency('gstreamer-audio-1.0', version: '>= 1.20')
 dependency('gstreamer-play-1.0', version: '>= 1.20')
