@@ -94,7 +94,7 @@ A slow renderer or a slow network file system must never block the UI.
 
 ## Steps
 
-Each step builds, passes `build-aux/checks.sh`, and can be merged alone.
+Each step from 1 on builds, passes `build-aux/checks.sh`, and can be merged alone.
 
 ### Step 0: Prototype of the file server
 
@@ -134,6 +134,8 @@ ReplayGain, media keys, removing the current song, and the end of the queue.
 - Send `M-SEARCH` for `MediaRenderer:1` on every active IPv4 interface except
   loopback, when the main menu opens and again every 60 s while it is open.
   Listen for `NOTIFY` as well, so devices appear and disappear on their own.
+- Send the search from a **fixed port** too: the answers come back to it, and a
+  firewall rule needs to name it. If it is taken, use a free one.
 - Read the device description: name, UDN and the control URLs of `AVTransport`,
   `RenderingControl` and `ConnectionManager`. Resolve relative URLs.
 - Read `GetProtocolInfo` for the supported MIME types.
@@ -149,10 +151,11 @@ Done when: a debug log lists foobar2000 and, if it runs, the local upmpdcli.
 - Use a **fixed default port**, so that a firewall rule is possible. If it is
   taken, use a free one and log it. Choose the port number in this step.
 - Serve `GET` and `HEAD` for `/<random token>/<name>.<ext>`. Every `load()` gets
-  a **new token**, even for the same song. Otherwise *Repeat Song* would not
-  change the `TrackURI`, and step 7 could not see the song change. Only the current
-  and the next song are registered; everything else is 404. No paths from the
-  request are ever used to open files. Only accept the renderer's IP address.
+  a **new token**, even for the same song. Otherwise repeating one song would
+  not change the `TrackURI`, and step 7 could not see the song change.
+- Only the current and the next song are registered; everything else is 404. No
+  paths from the request are ever used to open files. Only accept the renderer's
+  IP address.
 - Send the unchanged file with `Content-Length`, `Accept-Ranges: bytes`, the
   right `Content-Type`, and `206 Partial Content` for ranges. Renderers use
   ranges for seeking.
@@ -172,7 +175,7 @@ when it is assembled from ranges.
   Between two polls, advance the position locally so the waveform moves smoothly.
 - Ignore `STOPPED` until the renderer has reported `PLAYING` once since the last
   `load()`. Before that, it is only the state from before the start. If
-  `PLAYING` does not come within 10 s, treat it as an error.
+  `PLAYING` does not come within 10 s of `Play`, treat it as an error.
 - End of song: `STOPPED` **and** the position was within about 3 s of the end →
   `PlayNext`. Use the last position **before** `STOPPED`, because some renderers
   reset it to 0. `STOPPED` at any other point means somebody stopped the renderer:
@@ -311,6 +314,7 @@ On real devices:
 
 ## Order
 
-Step 0 first, because it can change the choice of library. Then steps 1 to 4, with the renderer chosen by an environment variable. That
-proves the hard part, playback on a real device, before any UI work. Then 5, 6
-and 8 for a release, and 7 after that.
+Step 0 first, because it can change the choice of library. Then steps 1 to 4,
+with the renderer chosen by an environment variable. That proves the hard part,
+playback on a real device, before any UI work. Then 5, 6 and 8 for a release,
+and 7 after that.
