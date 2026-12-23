@@ -1,0 +1,258 @@
+# Plan: Play directly on UPnP renderers
+
+Goal: Bongo has an output menu. If the user picks a UPnP/DLNA renderer there,
+the renderer fetches the **original file, byte for byte**, from Bongo. Nothing
+is decoded, resampled, mixed or re-encoded on the desktop.
+
+```
+today:   file → GStreamer → PipeWire (48 kHz) → pa-dlna (16 bit FLAC) → renderer
+planned: file → HTTP server in Bongo → renderer
+```
+
+Bongo stays the remote control: queue, shuffle, repeat, seeking, volume, cover
+and media keys (MPRIS) keep working as they do now.
+
+## Findings
+
+### In Bongo
+
+- [`AudioPlayer`](../src/audio/player.rs) owns one `GstBackend` and calls it
+  from about 20 places. There is no trait for backends yet.
+- [`GstBackend`](../src/audio/gst_backend.rs) reports back through a channel
+  (`PlaybackAction::UpdatePosition`, `VolumeChanged`, `PlayNext`). A second
+  backend can use the same channel, so the UI does not need to know about it.
+- A song change is the sequence *pause, set URI, seek to 0, play*. That is fine
+  locally, but would be four or more network requests on a renderer.
+- `set_song_uri()` only gets a URI. A renderer also needs title, artist, album,
+  duration and MIME type.
+- GStreamer errors are only logged. A network backend needs visible errors.
+- `PlayerState` starts with volume 1.0 (see the volume risk below).
+- Songs are always local paths. The waveform and the covers read the file
+  themselves, so they work unchanged with a remote output.
+- `AudioPlayer::seek_position_abs()` uses `u64::max` where `u64::min` is meant.
+  It has no callers. Remove it, or fix it before using it.
+
+### The test renderer
+
+foobar2000 with the UPnP renderer component 0.99.49, queried on 2026-12-23:
+
+- Accepts FLAC, WAV, AIFF, MP3, MP4/M4A, Ogg, Musepack, WavPack, WMA and L16.
+- Supports `SetAVTransportURI`, `SetNextAVTransportURI`, `Play`, `Pause`,
+  `Stop`, `Seek`, `GetPositionInfo`, `GetTransportInfo`, and `GetVolume`.
+- Reports its volume as 100.
+- Returns a nonsense duration (`1193046:28:15`) for streams without a length,
+  so durations must come from Bongo's own tags.
+
+## What we need
+
+| Part | Choice | Why |
+|---|---|---|
+| HTTP server and client | [`soup3`](https://gitlab.gnome.org/World/Rust/soup3-rs) 0.9 (libsoup 3) | Needs glib/gio 0.22, exactly what Bongo uses. Runs on the GLib main loop, so no second async runtime. GNOME's own HTTP library. |
+| XML parsing | `roxmltree` 0.21 | Small, read-only, actively maintained. |
+| Discovery (SSDP) | Own code on `gio::Socket` | One multicast request and parsing a few header lines. |
+| SOAP and DIDL-Lite | Own code | About ten fixed requests, built from templates with XML escaping. |
+
+Not chosen:
+
+- `rupnp` 3.0: good UPnP client, but needs Tokio and has no file server, so we
+  would run two async runtimes and still need an HTTP server.
+- `crab-dlna`: last release 2023. `upnp-client`: hardly used.
+- GUPnP: C library that would need its own Rust bindings.
+
+New build dependency: `libsoup-3.0-dev`. At runtime libsoup is already pulled
+in by `gstreamer1.0-plugins-good`, which the Debian package depends on.
+
+## Architecture
+
+```
+AudioPlayer ── Output ─┬─ GstBackend      (this computer, as today)
+                       └─ UpnpBackend ─┬─ control: SOAP to the renderer
+                                       ├─ poller: position, state, volume
+                                       └─ FileServer: HTTP, original bytes
+RendererMonitor (SSDP) ──► list of renderers ──► output menu
+```
+
+New files:
+
+```
+src/audio/backend.rs            trait Backend
+src/audio/upnp/mod.rs
+src/audio/upnp/discovery.rs     SSDP search, device description
+src/audio/upnp/soap.rs          requests, responses, faults, time format
+src/audio/upnp/didl.rs          track metadata
+src/audio/upnp/file_server.rs   HTTP server with range requests
+src/audio/upnp/backend.rs       UpnpBackend and its state machine
+src/output_button.rs, src/gtk/output-button.blp
+```
+
+The network code runs on its own thread with its own `glib::MainContext`.
+A slow renderer or a slow network file system must never block the UI.
+
+## Steps
+
+Each step builds, passes `build-aux/checks.sh`, and can be merged alone.
+
+### Step 1: Split the backend from the player
+
+No visible change.
+
+- Add `trait Backend` with `load(song, start_position, play)`, `play`, `pause`,
+  `stop`, `seek`, `set_volume`, `set_replaygain` and `replaygain_available`.
+- `load()` replaces the *pause, set URI, seek, play* sequence in
+  `skip_next`, `skip_previous`, `skip_to` and `set_playback_state`.
+- Move the calculation of relative seeks from `GstBackend` to `AudioPlayer`.
+- Tag every backend message with a **session number** that changes on each
+  `load()` and output switch. Messages from an old session are dropped.
+  Otherwise a late "stopped" of the previous song would skip the next one.
+
+Done when: local playback behaves as before, including repeat, shuffle,
+ReplayGain, media keys and removing the current song.
+
+### Step 2: Discovery
+
+- Send `M-SEARCH` for `MediaRenderer:1` on every active IPv4 interface except
+  loopback, when the output menu opens and again every 60 s while it is open.
+  Listen for `NOTIFY` as well, so devices appear and disappear on their own.
+- Read the device description: name, UDN and the control URLs of `AVTransport`,
+  `RenderingControl` and `ConnectionManager`. Resolve relative URLs.
+- Read `GetProtocolInfo` for the supported MIME types.
+- Remember **which local address** reached the renderer. The file server must
+  use that one. This computer also has several Docker networks.
+
+Done when: a debug log lists foobar2000 and, if it runs, the local upmpdcli.
+
+### Step 3: File server
+
+- Listen only on the local address found in step 2, on a free port, and only
+  while a renderer is selected.
+- Serve `GET` and `HEAD` for `/<random token>/<name>.<ext>`. Only the current
+  and the next song are registered; everything else is 404. No paths from the
+  request are ever used to open files. Only accept the renderer's IP address.
+- Send the unchanged file with `Content-Length`, `Accept-Ranges: bytes`, the
+  right `Content-Type`, and `206 Partial Content` for ranges. Renderers use
+  ranges for seeking.
+- Read in chunks, never the whole file into memory. Many files are on sshfs, so
+  reads must be asynchronous.
+- Serve the cover the same way, as a small image, for renderers with a display.
+
+Done when: `curl` returns a file with the same SHA-256 as the original, also
+when it is assembled from ranges.
+
+### Step 4: Playing on the renderer
+
+- `load()`: `SetAVTransportURI` with DIDL-Lite metadata, then `Play`. If the
+  start position is not 0, `Seek` once the renderer reports `PLAYING`.
+- Fast skipping must not queue up requests: only the last `load()` counts.
+- Poll `GetTransportInfo` and `GetPositionInfo` once per second while playing.
+  Between two polls, advance the position locally so the waveform moves smoothly.
+- End of song: `STOPPED` **and** the position was within about 3 s of the end →
+  `PlayNext`. `STOPPED` at any other point means somebody stopped the renderer:
+  Bongo pauses and does not skip.
+- If the renderer's URI is no longer ours, another app took over. Bongo pauses
+  and sends no further commands.
+- If the renderer does not support the file's MIME type, say so and skip the
+  song. **Never convert silently.** Try the usual aliases (`audio/flac`,
+  `audio/x-flac`) first.
+- After three failed requests in a row: pause, show a toast, and return to
+  "This Computer" without starting to play there.
+
+Done when: a whole album plays through on foobar2000, with pausing, seeking and
+skipping from Bongo and from the media keys.
+
+### Step 5: Output menu
+
+- A button in the playback controls, next to *Repeat*, opens a popover with
+  "This Computer" and the renderers found. The button shows when a renderer is
+  active.
+- Switching keeps the song, the position, and whether it was playing. The old
+  output is stopped first, so both never play at the same time.
+- Disable ReplayGain while a renderer is active, with a short explanation: it
+  would need to change the audio data.
+- Toasts for "Renderer not reachable" and "Format not supported".
+- Remember the last renderer (GSettings key with its UDN) and mark it in the
+  list, but always **start with "This Computer"**.
+- The computer must stay awake while a renderer plays, because the file comes
+  from here. `InhibitController` already prevents suspend while playing, so
+  the renderer's state only has to reach `PlaybackState`.
+
+Done when: it can be used without reading instructions, also by keyboard.
+
+### Step 6: Volume
+
+- On connecting, **read** the renderer's volume and show it. Never send Bongo's
+  own volume: it starts at 100 % and could be dangerously loud.
+- The slider sets the renderer's volume, at most about 10 times per second.
+- Hide the slider if the renderer has no `RenderingControl`.
+- On switching back, restore the previous local volume.
+
+### Step 7: Gapless playback
+
+- Send the next song with `SetNextAVTransportURI` if the renderer lists that
+  action. Send it again whenever queue, shuffle or repeat mode change.
+- Recognise the song change by the changed `TrackURI`, and update Bongo's queue
+  without a new `load()`.
+
+This is a separate step because it reverses who decides about the song change.
+Until then there is a short gap between songs.
+
+### Step 8: Packaging and documentation
+
+- `Cargo.toml`, `Cargo.lock`, `meson.build` (`libsoup-3.0`), and
+  `libsoup-3.0-dev` in `.github/workflows/release.yml`.
+- Check the package check in `bongo.sh` and the dependencies of the `.deb`.
+- `po/POTFILES.in`, REUSE headers, `CHANGES.md`, README, and the shortcuts
+  dialog if there is a shortcut for the output menu.
+
+## Tests
+
+Unit tests, without a network:
+
+- SSDP answers and device descriptions, including relative URLs
+- `Range` headers: open, closed, suffix, invalid, past the end
+- DIDL-Lite with `&`, `<`, quotes, umlauts and missing tags
+- Time format `H:MM:SS`, including `NOT_IMPLEMENTED` and nonsense values
+- State machine: end of song, stopped from outside, taken over, late messages
+
+On real devices:
+
+| Test | Expected |
+|---|---|
+| FLAC 44.1/16, 96/24; MP3; M4A; WAV | Plays; foobar2000 shows the original sample rate and bit depth |
+| Song from the sshfs mount | Plays without dropouts |
+| Skip quickly ten times | Only the last song plays |
+| Stop in foobar2000 | Bongo pauses and does not skip |
+| Switch off the renderer | Message within a few seconds, UI stays responsive |
+| Second renderer (upmpdcli) | Same behaviour |
+
+## Risks
+
+- **Renderers differ.** Only foobar2000 and upmpdcli are tested. Others may
+  need workarounds; collect them in one place, by model name.
+- **Files on sshfs.** Bongo reads the file over the network and sends it over
+  the network again. In the test setup the `mediaplayer` mount and foobar2000 are
+  on the same computer (192.168.50.3), so files travel to Bongo and back. That
+  costs bandwidth, not quality.
+- **Firewall.** The renderer must be able to reach Bongo's port. If no request
+  arrives within 10 s of `Play`, the message should name the firewall.
+- **Bit-perfect only up to the renderer.** What reaches the DAC depends on the
+  output and DSP settings in foobar2000.
+
+## Not planned
+
+- Transcoding, streaming to several renderers at once, Chromecast, AirPlay
+- Browsing media servers: Bongo does not manage collections
+- UPnP events (GENA) instead of polling: possible later, needs a callback server
+
+## Open decisions
+
+1. **Merge steps 1 to 6 first, and gapless (7) later?** Recommended: yes.
+2. **Format not supported: skip or stop?** Recommended: skip with a message, but
+   stop after three songs in a row.
+3. **Keep the scope?** The README says "Bongo plays music, and nothing else". An
+   output menu fits that; a media server browser would not.
+
+## Order
+
+Steps 1 to 4 first, with the renderer chosen by an environment variable. That
+proves the hard part, playback on a real device, before any UI work. Then 5, 6
+and 8 for a release, and 7 after that.
