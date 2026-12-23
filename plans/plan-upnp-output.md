@@ -1,6 +1,6 @@
 # Plan: Play directly on UPnP renderers
 
-Goal: Bongo has an output menu. If the user picks a UPnP/DLNA renderer there,
+Goal: Bongo's main menu has an *Output Device* submenu. If the user picks a UPnP/DLNA renderer there,
 the renderer fetches the **original file, byte for byte**, from Bongo. Nothing
 is decoded, resampled, mixed or re-encoded on the desktop.
 
@@ -31,6 +31,11 @@ and media keys (MPRIS) keep working as they do now.
   themselves, so they work unchanged with a remote output.
 - `AudioPlayer::seek_position_abs()` uses `u64::max` where `u64::min` is meant.
   It has no callers. Remove it, or fix it before using it.
+- At the end of the queue, `skip_next()` calls `skip_to(0)` while the state is
+  still "playing", and stops afterwards. The first song is started for a moment.
+- `update_volume()` sends every reported volume back to the backend. With a
+  renderer, that would overwrite a change just made on the device.
+- `app.quit` does not stop the playback explicitly.
 
 ### The test renderer
 
@@ -82,7 +87,6 @@ src/audio/upnp/soap.rs          requests, responses, faults, time format
 src/audio/upnp/didl.rs          track metadata
 src/audio/upnp/file_server.rs   HTTP server with range requests
 src/audio/upnp/backend.rs       UpnpBackend and its state machine
-src/output_button.rs, src/gtk/output-button.blp
 ```
 
 The network code runs on its own thread with its own `glib::MainContext`.
@@ -91,6 +95,19 @@ A slow renderer or a slow network file system must never block the UI.
 ## Steps
 
 Each step builds, passes `build-aux/checks.sh`, and can be merged alone.
+
+### Step 0: Prototype of the file server
+
+A small throwaway program, not merged. It answers one question: can `soup3` send
+a large file from sshfs in chunks, without filling the memory?
+
+- Read the next chunk only after the previous one was sent (`wrote-chunk`
+  signal), with `set_accumulate(false)` on the response body.
+- Check that libsoup does not process the `Range` header a second time.
+- Check that the reading stops when the renderer closes the connection.
+
+Done when: a file of several hundred MB arrives unchanged, also as ranges, and
+the memory use stays flat. If not, choose another HTTP server before step 1.
 
 ### Step 1: Split the backend from the player
 
@@ -104,14 +121,18 @@ No visible change.
 - Tag every backend message with a **session number** that changes on each
   `load()` and output switch. Messages from an old session are dropped.
   Otherwise a late "stopped" of the previous song would skip the next one.
+- At the end of the queue, load the first song with `play = false`, so that it
+  is never started.
+- Separate a volume **reported** by the backend from one **requested** by the
+  user or MPRIS. Only a requested volume is sent to the backend.
 
 Done when: local playback behaves as before, including repeat, shuffle,
-ReplayGain, media keys and removing the current song.
+ReplayGain, media keys, removing the current song, and the end of the queue.
 
 ### Step 2: Discovery
 
 - Send `M-SEARCH` for `MediaRenderer:1` on every active IPv4 interface except
-  loopback, when the output menu opens and again every 60 s while it is open.
+  loopback, when the main menu opens and again every 60 s while it is open.
   Listen for `NOTIFY` as well, so devices appear and disappear on their own.
 - Read the device description: name, UDN and the control URLs of `AVTransport`,
   `RenderingControl` and `ConnectionManager`. Resolve relative URLs.
@@ -123,9 +144,13 @@ Done when: a debug log lists foobar2000 and, if it runs, the local upmpdcli.
 
 ### Step 3: File server
 
-- Listen only on the local address found in step 2, on a free port, and only
-  while a renderer is selected.
-- Serve `GET` and `HEAD` for `/<random token>/<name>.<ext>`. Only the current
+- Listen only on the local address found in step 2, and only while a renderer is
+  selected.
+- Use a **fixed default port**, so that a firewall rule is possible. If it is
+  taken, use a free one and log it. Choose the port number in this step.
+- Serve `GET` and `HEAD` for `/<random token>/<name>.<ext>`. Every `load()` gets
+  a **new token**, even for the same song. Otherwise *Repeat Song* would not
+  change the `TrackURI`, and step 7 could not see the song change. Only the current
   and the next song are registered; everything else is 404. No paths from the
   request are ever used to open files. Only accept the renderer's IP address.
 - Send the unchanged file with `Content-Length`, `Accept-Ranges: bytes`, the
@@ -145,14 +170,21 @@ when it is assembled from ranges.
 - Fast skipping must not queue up requests: only the last `load()` counts.
 - Poll `GetTransportInfo` and `GetPositionInfo` once per second while playing.
   Between two polls, advance the position locally so the waveform moves smoothly.
+- Ignore `STOPPED` until the renderer has reported `PLAYING` once since the last
+  `load()`. Before that, it is only the state from before the start. If
+  `PLAYING` does not come within 10 s, treat it as an error.
 - End of song: `STOPPED` **and** the position was within about 3 s of the end →
-  `PlayNext`. `STOPPED` at any other point means somebody stopped the renderer:
+  `PlayNext`. Use the last position **before** `STOPPED`, because some renderers
+  reset it to 0. `STOPPED` at any other point means somebody stopped the renderer:
   Bongo pauses and does not skip.
 - If the renderer's URI is no longer ours, another app took over. Bongo pauses
   and sends no further commands.
 - If the renderer does not support the file's MIME type, say so and skip the
   song. **Never convert silently.** Try the usual aliases (`audio/flac`,
   `audio/x-flac`) first.
+- Do not send any volume until step 6.
+- On quitting Bongo, send `Stop` and wait at most 1 s for the answer. Do not send
+  it if another app has taken over the renderer.
 - After three failed requests in a row: pause, show a toast, and return to
   "This Computer" without starting to play there.
 
@@ -161,13 +193,30 @@ skipping from Bongo and from the media keys.
 
 ### Step 5: Output menu
 
-- A button in the playback controls, next to *Repeat*, opens a popover with
-  "This Computer" and the renderers found. The button shows when a renderer is
-  active.
+- An *Output Device* submenu in the existing main menu (the ☰ button), in the
+  same section as *ReplayGain* and built the same way: one choice is marked.
+  No new button in the playback controls.
+
+  ```
+  ReplayGain     ▸
+  Output Device  ▸   ● This Computer
+                     ○ foobar2000
+                     ○ upmpdcli
+  ```
+
+- "This Computer" is always there. The renderers come from a `gio::Menu` that
+  is filled at runtime. The action is `win.output` with the UDN as its target.
+- Opening the main menu starts the search, so the list is usually ready when
+  the submenu opens. Check that the open submenu survives a list update.
+- While a renderer is active, the ☰ button is highlighted and its tooltip
+  names the renderer. Otherwise the active output would be hidden in the menu.
 - Switching keeps the song, the position, and whether it was playing. The old
   output is stopped first, so both never play at the same time.
-- Disable ReplayGain while a renderer is active, with a short explanation: it
-  would need to change the audio data.
+- Disable the *ReplayGain* submenu's choices while a renderer is active: it
+  would need to change the audio data. Explain this in the README, because menu
+  items have no room for it.
+- If no renderer is found, the submenu shows a disabled entry "No devices found".
+  The README explains which firewall rules are needed.
 - Toasts for "Renderer not reachable" and "Format not supported".
 - Remember the last renderer (GSettings key with its UDN) and mark it in the
   list, but always **start with "This Computer"**.
@@ -211,7 +260,10 @@ Unit tests, without a network:
 - `Range` headers: open, closed, suffix, invalid, past the end
 - DIDL-Lite with `&`, `<`, quotes, umlauts and missing tags
 - Time format `H:MM:SS`, including `NOT_IMPLEMENTED` and nonsense values
-- State machine: end of song, stopped from outside, taken over, late messages
+- State machine: end of song, position reset to 0, `STOPPED` before the first
+  `PLAYING`, stopped from outside, taken over, late messages
+- End of the queue: the first song is loaded but never started
+- A reported volume is not sent back
 
 On real devices:
 
@@ -222,6 +274,10 @@ On real devices:
 | Skip quickly ten times | Only the last song plays |
 | Stop in foobar2000 | Bongo pauses and does not skip |
 | Switch off the renderer | Message within a few seconds, UI stays responsive |
+| End of the queue | Playback stops, the first song is not heard |
+| Change the volume on the renderer | Bongo follows and does not change it back |
+| Quit Bongo while playing | The renderer stops |
+| Firewall active | The README rules are enough for discovery and playback |
 | Second renderer (upmpdcli) | Same behaviour |
 
 ## Risks
@@ -233,7 +289,9 @@ On real devices:
   on the same computer (192.168.50.3), so files travel to Bongo and back. That
   costs bandwidth, not quality.
 - **Firewall.** The renderer must be able to reach Bongo's port. If no request
-  arrives within 10 s of `Play`, the message should name the firewall.
+  arrives within 10 s of `Play`, the message should name the firewall. It can
+  also block the answers to the search, which come to the port that sent it.
+  Then the device list stays empty.
 - **Bit-perfect only up to the renderer.** What reaches the DAC depends on the
   output and DSP settings in foobar2000.
 
@@ -253,6 +311,6 @@ On real devices:
 
 ## Order
 
-Steps 1 to 4 first, with the renderer chosen by an environment variable. That
+Step 0 first, because it can change the choice of library. Then steps 1 to 4, with the renderer chosen by an environment variable. That
 proves the hard part, playback on a real device, before any UI work. Then 5, 6
 and 8 for a release, and 7 after that.
