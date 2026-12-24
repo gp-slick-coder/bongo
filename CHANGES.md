@@ -15,6 +15,8 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Do not start the first song for a moment at the end of the playlist
+- Show the right waveform after changing songs while a waveform is still being
+  computed, and replace wrong waveforms in the cache
 
 ### Removed
 
