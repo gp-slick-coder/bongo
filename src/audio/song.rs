@@ -371,6 +371,16 @@ impl Song {
         })
     }
 
+    #[cfg(test)]
+    pub fn for_test(uri: &str, uuid: &str, duration: u64) -> Self {
+        Self::from_data(SongData {
+            file: gio::File::for_uri(uri),
+            uuid: Some(uuid.to_string()),
+            duration,
+            ..Default::default()
+        })
+    }
+
     pub fn empty() -> Self {
         glib::Object::new()
     }

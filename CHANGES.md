@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Show the right waveform after changing songs while a waveform is still being
+  computed, and replace wrong waveforms in the cache
+
 ### Removed
 
 ## [2026.12.1] - 2026-12-22
