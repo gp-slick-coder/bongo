@@ -90,10 +90,9 @@ fn update_metadata(mpris: &Rc<OnceCell<Player>>, current_song: &Rc<RefCell<Optio
     // charade
     if let Some(cache) = song.cover_cache() {
         metadata.set_art_url(Some(gio::File::for_path(cache).uri()));
-    } else if song.cover_texture().is_some() {
+    } else if let Some(cover) = song.cover_texture().and_then(|_| song.cover_file()) {
         // The copy is only written for the songs MPRIS shows; once it
         // exists, we update the metadata again, unless the song changed
-        let task = song.cache_cover();
         glib::spawn_future_local(clone!(
             #[weak]
             mpris,
@@ -101,7 +100,7 @@ fn update_metadata(mpris: &Rc<OnceCell<Player>>, current_song: &Rc<RefCell<Optio
             current_song,
             async move {
                 let is_current = |s: &Option<Song>| s.as_ref() == Some(&song);
-                if task.await.is_some() && is_current(&current_song.borrow()) {
+                if cover.path().await.is_some() && is_current(&current_song.borrow()) {
                     update_metadata(&mpris, &current_song);
                 }
             }

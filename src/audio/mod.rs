@@ -20,7 +20,9 @@
 // AudioPlayer: the main object managing the audio playback
 // ├── PlayerState: the state tracker GObject used by the UI
 // ├── Queue: the playlist tracker GListModel
-// ├── GstBackend: a GstPlayer wrapper
+// ├── Backend: the output that plays the songs, one of
+// │   ├── GstBackend: this computer, a GstPlay wrapper
+// │   ╰── UpnpBackend: a renderer in the network
 // ╰── controllers: external bits of code that interact with the state
 //     ╰── MprisController: an MPRIS wrapper
 //
@@ -29,8 +31,12 @@
 // state, they will use the glib::Sender to notify the AudioPlayer, which will
 // update the PlayerState.
 //
-// The GstBackend uses a similar sender/receiver pair to communicate with the
-// AudioPlayer whenever the GStreamer state changes.
+// The backends use the same channel to send a BackendEvent whenever something
+// changes on their side. Every event carries the session it belongs to, so that
+// the AudioPlayer can drop late events of a previous song or output.
+//
+// All UPnP code runs on a thread of its own, with its own main context: the
+// UpnpBackend only sends commands to it, so a slow device never blocks the UI.
 //
 // The UI side connects to the PlayerState object for state tracking; all
 // changes to the state object happen in the main context by design.
@@ -38,7 +44,7 @@
 // Playback actions are proxied to the AudioPlayer object from the controllers.
 
 mod backend;
-pub use backend::{Backend, BackendEvent, Session, Track};
+pub use backend::{Backend, BackendEvent, CoverFile, Session, Track};
 
 mod controller;
 pub use controller::Controller;
@@ -68,5 +74,5 @@ pub use player::{AudioPlayer, PlaybackAction, PlaybackState, RepeatMode, ReplayG
 pub use queue::Queue;
 pub use shuffle::ShuffleListModel;
 pub use song::Song;
-pub use state::PlayerState;
+pub use state::{Output, PlayerState};
 pub use waveform_generator::WaveformGenerator;

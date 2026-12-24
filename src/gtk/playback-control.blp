@@ -146,10 +146,6 @@ template $BongoPlaybackControl: Widget {
   }
 }
 
-// Filled at runtime, and added to the primary menu below ReplayGain
-menu output_menu {
-}
-
 menu primary_menu {
   section {
     item {
@@ -213,6 +209,11 @@ menu primary_menu {
         action: "win.replaygain";
         target: "off";
       }
+    }
+
+    // Filled at runtime
+    submenu output_menu {
+      label: _("_Output Device");
     }
   }
 

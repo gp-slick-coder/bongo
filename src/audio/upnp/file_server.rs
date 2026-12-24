@@ -8,17 +8,17 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr},
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
 };
 
 use gtk::{gio, glib, prelude::*};
 use log::{debug, warn};
 use soup::prelude::*;
 
-use super::{didl::DLNA_FEATURES, PORT};
+use super::{didl::DLNA_FEATURES, socket_address, with_port};
+use crate::audio::CoverFile;
 
 const CHUNK_SIZE: u64 = 256 * 1024;
 
@@ -26,7 +26,7 @@ const CHUNK_SIZE: u64 = 256 * 1024;
 struct Entry {
     path: PathBuf,
     mime: String,
-    cover: Option<PathBuf>,
+    cover: Option<CoverFile>,
     requested: Cell<bool>,
 }
 
@@ -58,15 +58,10 @@ impl FileServer {
     /// Listens on `local`, for requests from `remote` only.
     pub fn new(local: Ipv4Addr, remote: Ipv4Addr) -> Result<Self, glib::Error> {
         let server = soup::Server::builder().build();
-        let listen = |port: u16| {
-            let address =
-                gio::InetSocketAddress::new(&gio::InetAddress::from(IpAddr::V4(local)), port);
+        with_port(|port| {
+            let address = socket_address(local, port);
             server.listen(&address, soup::ServerListenOptions::empty())
-        };
-        if let Err(e) = listen(PORT) {
-            warn!("Port {PORT} is not available, using another one: {e}");
-            listen(0)?;
-        }
+        })?;
         let port = server.uris().first().map_or(0, |uri| uri.port()) as u32;
         debug!("Serving files on {local}:{port} for {remote}");
 
@@ -92,7 +87,7 @@ impl FileServer {
         self.port
     }
 
-    pub fn register(&self, path: &Path, mime: &str, cover: Option<&Path>) -> Registered {
+    pub fn register(&self, path: &Path, mime: &str, cover: Option<&CoverFile>) -> Registered {
         let token = format!("{:032x}", rand::random::<u128>());
         let extension = path
             .extension()
@@ -107,7 +102,7 @@ impl FileServer {
         let entry = Entry {
             path: path.to_path_buf(),
             mime: mime.to_string(),
-            cover: cover.map(Path::to_path_buf),
+            cover: cover.cloned(),
             requested: Cell::new(false),
         };
         self.entries.borrow_mut().insert(token, Rc::new(entry));
@@ -119,6 +114,11 @@ impl FileServer {
         self.entries
             .borrow_mut()
             .retain(|token, _| tokens.contains(&token.as_str()));
+    }
+
+    /// Whether this is a URL of one of our files, registered or not.
+    pub fn serves(&self, url: &str) -> bool {
+        url.contains(self.base_url.trim_start_matches("http://"))
     }
 
     /// Whether the renderer ever asked for this file.
@@ -152,15 +152,15 @@ fn handle(msg: &soup::ServerMessage, path: &str, remote: Ipv4Addr, entries: &Ent
         return;
     };
 
-    let (file, mime) = if name.starts_with("song.") {
-        entry.requested.set(true);
-        (entry.path.clone(), entry.mime.clone())
-    } else if let (true, Some(cover)) = (name == "cover.png", &entry.cover) {
-        (cover.clone(), "image/png".to_string())
-    } else {
+    let cover = entry.cover.clone().filter(|_| name == "cover.png");
+    let is_song = name.starts_with("song.");
+    if !is_song && cover.is_none() {
         msg.set_status(404, None);
         return;
-    };
+    }
+    if is_song {
+        entry.requested.set(true);
+    }
 
     debug!(
         "{} {name}, range {:?}",
@@ -168,28 +168,22 @@ fn handle(msg: &soup::ServerMessage, path: &str, remote: Ipv4Addr, entries: &Ent
         msg.request_headers().and_then(|h| h.one("Range"))
     );
     let msg = msg.clone();
-    let is_cover = name == "cover.png";
     msg.pause();
     glib::MainContext::ref_thread_default().spawn_local(async move {
-        if is_cover {
-            // The cover is written in the background, while the song starts
-            for _ in 0..10 {
-                if gio::File::for_path(&file)
-                    .query_info_future(
-                        "standard::type",
-                        gio::FileQueryInfoFlags::NONE,
-                        glib::Priority::DEFAULT,
-                    )
-                    .await
-                    .is_ok()
-                {
-                    break;
+        let (path, mime) = match cover {
+            // It may still be loading, or turn out not to exist
+            Some(cover) => match cover.path().await {
+                Some(path) => (path, "image/png"),
+                None => {
+                    msg.set_status(404, None);
+                    msg.unpause();
+                    return;
                 }
-                glib::timeout_future(Duration::from_millis(300)).await;
-            }
-        }
-        if let Err(e) = serve(&msg, &gio::File::for_path(&file), &mime).await {
-            warn!("Unable to serve {}: {e}", file.display());
+            },
+            None => (entry.path.clone(), entry.mime.as_str()),
+        };
+        if let Err(e) = serve(&msg, &gio::File::for_path(&path), mime).await {
+            warn!("Unable to serve {}: {e}", path.display());
             // The headers may already promise more data: only closing the
             // connection tells the renderer that something went wrong
             if let Some(socket) = msg.socket() {

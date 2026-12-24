@@ -17,7 +17,7 @@ use crate::{
     audio::{
         upnp::{Renderer, Upnp},
         Backend, BackendEvent, Controller, CoverCache, GstBackend, InhibitController,
-        MprisController, PlayerState, Queue, Session, Song, Track, WaveformGenerator,
+        MprisController, Output, PlayerState, Queue, Session, Song, Track, WaveformGenerator,
     },
     i18n::i18n_f,
     utils,
@@ -122,6 +122,8 @@ pub struct AudioPlayer {
     /// The backend in use
     backend: RefCell<Rc<dyn Backend>>,
     upnp: OnceCell<Upnp>,
+    /// The renderers in the network, as far as we know
+    renderers: RefCell<Vec<Renderer>>,
     /// Changes with every loaded song
     session: Cell<Session>,
     /// The session in which the current output was selected
@@ -170,6 +172,7 @@ impl AudioPlayer {
             backend: RefCell::new(gst_backend.clone()),
             gst_backend,
             upnp: OnceCell::new(),
+            renderers: RefCell::default(),
             session: Cell::new(0),
             output_session: Cell::new(0),
             local_volume: Cell::new(1.0),
@@ -241,7 +244,10 @@ impl AudioPlayer {
             PlaybackAction::SkipNext => self.skip_next(),
             PlaybackAction::Backend(session, event) => self.process_event(session, event),
             PlaybackAction::Renderers(renderers, searching) => {
-                self.state.set_renderers(renderers, searching)
+                self.state
+                    .set_outputs(renderers.iter().map(Output::from).collect());
+                self.renderers.replace(renderers);
+                self.state.set_searching(searching);
             }
             PlaybackAction::UpdateNext => self.update_next(),
             PlaybackAction::VolumeChanged(vol) => self.set_volume(vol),
@@ -341,7 +347,7 @@ impl AudioPlayer {
         let session = self.session.get() + 1;
         self.session.set(session);
         self.backend()
-            .load(song.map(Track::from), start, play, session);
+            .load(song.map(|s| self.track(s)), start, play, session);
         self.queue_update_next();
     }
 
@@ -349,53 +355,28 @@ impl AudioPlayer {
     ///
     /// The queue must already be at the right position.
     fn change_song(&self, song: Song, play: bool) {
-        for c in &self.controllers {
-            c.set_song(&song);
-        }
-
         self.load(Some(&song), 0, play);
         self.show_song(song);
     }
 
     fn show_song(&self, song: Song) {
+        for c in &self.controllers {
+            c.set_song(&song);
+        }
         song.set_playing(true);
         self.state.set_current_song(Some(song.clone()));
         for c in &self.controllers {
             c.set_position(0, false);
         }
-        if self.is_remote() {
-            Self::cache_cover(&song);
-        }
     }
 
-    /// Makes sure that the file server can find the cover art of a song.
-    fn cache_cover(song: &Song) {
-        fn cache(song: &Song) {
-            glib::spawn_future_local(song.cache_cover());
+    /// Describes a song for the backend.
+    fn track(&self, song: &Song) -> Track {
+        Track {
+            // Only renderers show the cover art themselves
+            cover: self.is_remote().then(|| song.cover_file()).flatten(),
+            ..Track::from(song)
         }
-
-        if song.cover_cache().is_some() {
-            return;
-        }
-        if song.cover_texture().is_some() {
-            cache(song);
-            return;
-        }
-        let handler = Rc::new(Cell::new(None));
-        handler.set(Some(song.connect_notify_local(
-            Some("cover"),
-            clone!(
-                #[strong]
-                handler,
-                move |song, _| {
-                    if let Some(id) = handler.take() {
-                        song.disconnect(id);
-                    }
-                    cache(song);
-                }
-            ),
-        )));
-        song.request_cover();
     }
 
     /// Changes the state everybody sees, without telling the backend.
@@ -446,9 +427,6 @@ impl AudioPlayer {
         }
         if let Some(song) = self.queue.next_song() {
             debug!("Playing next (gapless): {}", song.uri());
-            for c in &self.controllers {
-                c.set_song(&song);
-            }
             self.show_song(song);
         }
         self.queue_update_next();
@@ -472,10 +450,8 @@ impl AudioPlayer {
             return;
         }
         let song = self.queue.peek_next_song();
-        if let Some(song) = &song {
-            Self::cache_cover(song);
-        }
-        self.backend().set_next(song.as_ref().map(Track::from));
+        self.backend()
+            .set_next(song.as_ref().map(|s| self.track(s)));
     }
 
     /// Whether a renderer is playing, and not this computer.
@@ -500,10 +476,13 @@ impl AudioPlayer {
             return;
         }
         let renderer = match udn {
-            Some(udn) => match self.state.renderer(udn) {
-                Some(renderer) => Some(renderer),
-                None => return,
-            },
+            Some(udn) => {
+                let renderers = self.renderers.borrow();
+                match renderers.iter().find(|r| r.udn == udn) {
+                    Some(renderer) => Some(renderer.clone()),
+                    None => return,
+                }
+            }
             None => None,
         };
 
@@ -534,7 +513,7 @@ impl AudioPlayer {
             }
         };
         self.backend.replace(backend);
-        self.state.set_output(renderer.as_ref());
+        self.state.set_output(renderer.as_ref().map(Output::from));
         self.backend().activate(self.output_session.get());
         if renderer.is_none() {
             self.volume_reported(self.local_volume.get());
@@ -542,9 +521,6 @@ impl AudioPlayer {
 
         if let Some(song) = self.state.current_song() {
             self.load(Some(&song), position, playing);
-            if renderer.is_some() {
-                Self::cache_cover(&song);
-            }
         }
     }
 

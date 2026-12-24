@@ -362,6 +362,14 @@ Decisions made on the way:
   a free one is used.
 - An unsupported song is skipped with a message. After three failures in a row
   the playback stops.
+- Muting is per output: a renderer always starts with its own volume, and this
+  computer gets its mute state back.
+- A refused Stop is repeated until the renderer has stopped or plays something
+  that is not ours.
+
+Left for a separate refactoring: replacing the `is_remote()` checks with
+capabilities of the `Backend`, an enum for the state of the worker, `Failed`
+events from GStreamer, and one way to measure time.
 
 Not tested: listening to it, the bit depth foobar2000 shows, a whole album in
 one go, using the menu with the keyboard only, and other renderers.

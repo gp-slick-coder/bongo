@@ -4,9 +4,9 @@
 //! Finding renderers in the local network, with SSDP.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashSet,
-    net::{IpAddr, Ipv4Addr, UdpSocket},
+    net::{IpAddr, Ipv4Addr},
     rc::Rc,
     time::Duration,
 };
@@ -17,10 +17,10 @@ use log::{debug, warn};
 
 use super::{
     didl::parse_sink,
-    soap::{Client, Service},
-    PORT,
+    soap::{parse_xml, Client, Service},
+    socket_address, with_port,
 };
-use crate::audio::PlaybackAction;
+use crate::audio::{Output, PlaybackAction};
 
 const SSDP_ADDRESS: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 250);
 const SSDP_PORT: u16 = 1900;
@@ -34,8 +34,6 @@ pub struct Renderer {
     pub udn: String,
     pub name: String,
     pub address: Ipv4Addr,
-    /// Our own address, as seen from the renderer.
-    pub local_address: Ipv4Addr,
     pub location: String,
     pub av_transport: Service,
     pub rendering_control: Option<Service>,
@@ -43,6 +41,16 @@ pub struct Renderer {
     pub can_set_next: bool,
     /// The supported MIME types; empty if they are not known.
     pub sink: Vec<String>,
+}
+
+impl From<&Renderer> for Output {
+    fn from(renderer: &Renderer) -> Self {
+        Self {
+            id: renderer.udn.clone(),
+            name: renderer.name.clone(),
+            has_volume: renderer.rendering_control.is_some(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -54,6 +62,7 @@ struct Discovery {
     pending: RefCell<HashSet<String>>,
     /// Devices that answered to the current search
     seen: RefCell<HashSet<String>>,
+    searching: Cell<bool>,
 }
 
 pub async fn run(search: Receiver<()>, events: Sender<PlaybackAction>) {
@@ -63,6 +72,7 @@ pub async fn run(search: Receiver<()>, events: Sender<PlaybackAction>) {
         renderers: RefCell::default(),
         pending: RefCell::default(),
         seen: RefCell::default(),
+        searching: Cell::new(false),
     });
 
     let mut listening = false;
@@ -79,9 +89,11 @@ pub async fn run(search: Receiver<()>, events: Sender<PlaybackAction>) {
             }
         }
 
-        this.send(true);
+        this.searching.set(true);
+        this.send();
         this.search().await;
-        this.send(false);
+        this.searching.set(false);
+        this.send();
         // Requests that came in while we were searching
         while search.try_recv().is_ok() {}
     }
@@ -113,7 +125,7 @@ fn announcement_socket() -> Result<gio::Socket, glib::Error> {
     let group = gio::InetAddress::from(IpAddr::V4(SSDP_ADDRESS));
     let socket = udp_socket()?;
     // Bound to the group, so that we do not see (or steal) other messages
-    socket.bind(&gio::InetSocketAddress::new(&group, SSDP_PORT), true)?;
+    socket.bind(&socket_address(SSDP_ADDRESS, SSDP_PORT), true)?;
     for interface in interfaces() {
         if let Err(e) = socket.join_multicast_group(&group, false, Some(&interface.name)) {
             debug!("Unable to listen on {}: {e}", interface.name);
@@ -124,16 +136,10 @@ fn announcement_socket() -> Result<gio::Socket, glib::Error> {
 
 /// A socket to send a search on one interface, and to receive the answers.
 fn search_socket(address: Ipv4Addr) -> Result<gio::Socket, glib::Error> {
-    let bind = |port: u16| {
+    let socket = with_port(|port| {
         let socket = udp_socket()?;
-        let address =
-            gio::InetSocketAddress::new(&gio::InetAddress::from(IpAddr::V4(address)), port);
-        socket.bind(&address, false)?;
+        socket.bind(&socket_address(address, port), false)?;
         Ok(socket)
-    };
-    let socket = bind(PORT).or_else(|e: glib::Error| {
-        debug!("Port {PORT} is not available, using another one: {e}");
-        bind(0)
     })?;
     socket.set_multicast_ttl(2);
     socket.set_multicast_loopback(true);
@@ -149,11 +155,11 @@ fn search_socket(address: Ipv4Addr) -> Result<gio::Socket, glib::Error> {
 }
 
 impl Discovery {
-    fn send(&self, searching: bool) {
+    fn send(&self) {
         let renderers = self.renderers.borrow().clone();
         let _ = self
             .events
-            .try_send(PlaybackAction::Renderers(renderers, searching));
+            .try_send(PlaybackAction::Renderers(renderers, self.searching.get()));
     }
 
     async fn search(self: &Rc<Self>) {
@@ -163,10 +169,7 @@ impl Discovery {
             "M-SEARCH * HTTP/1.1\r\nHOST: {SSDP_ADDRESS}:{SSDP_PORT}\r\n\
              MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {DEVICE_TYPE}1\r\n\r\n"
         );
-        let group = gio::InetSocketAddress::new(
-            &gio::InetAddress::from(IpAddr::V4(SSDP_ADDRESS)),
-            SSDP_PORT,
-        );
+        let group = socket_address(SSDP_ADDRESS, SSDP_PORT);
 
         let mut sockets = Vec::new();
         let mut tasks = Vec::new();
@@ -294,7 +297,7 @@ impl Discovery {
             renderers.push(renderer);
             renderers.sort_by_key(|r| r.name.to_lowercase());
         }
-        self.send(true);
+        self.send();
     }
 
     fn remove(&self, udn: &str) {
@@ -302,7 +305,7 @@ impl Discovery {
         self.renderers.borrow_mut().retain(|r| r.udn != udn);
         if self.renderers.borrow().len() != n_renderers {
             debug!("Lost {udn}");
-            self.send(true);
+            self.send();
         }
     }
 
@@ -316,14 +319,6 @@ impl Discovery {
 
         let description = parse_description(&get(location.to_string()).await?, location)
             .ok_or("not a usable renderer")?;
-
-        // No message is sent, but the system chooses the address it would use
-        let local_address = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-            .and_then(|s| s.connect((address, SSDP_PORT)).and_then(|_| s.local_addr()))
-            .map_err(|e| e.to_string())?;
-        let IpAddr::V4(local_address) = local_address.ip() else {
-            return Err("not an IPv4 address".to_string());
-        };
 
         let can_set_next = match description.av_transport.1 {
             Some(url) => {
@@ -361,7 +356,6 @@ impl Discovery {
             udn: description.udn,
             name: description.name,
             address,
-            local_address,
             location: location.to_string(),
             av_transport: description.av_transport.0,
             rendering_control,
@@ -423,7 +417,7 @@ struct Description {
 }
 
 fn parse_description(xml: &str, location: &str) -> Option<Description> {
-    let doc = roxmltree::Document::parse(xml.trim_start_matches('\u{feff}').trim()).ok()?;
+    let doc = parse_xml(xml).ok()?;
     let text = |node: roxmltree::Node, name: &str| {
         node.children()
             .find(|n| n.tag_name().name() == name)
@@ -469,7 +463,7 @@ fn parse_description(xml: &str, location: &str) -> Option<Description> {
 }
 
 fn has_action(scpd: &str, action: &str) -> bool {
-    roxmltree::Document::parse(scpd.trim_start_matches('\u{feff}').trim()).is_ok_and(|doc| {
+    parse_xml(scpd).is_ok_and(|doc| {
         doc.descendants()
             .filter(|n| n.tag_name().name() == "action")
             .flat_map(|n| n.children())
@@ -478,7 +472,7 @@ fn has_action(scpd: &str, action: &str) -> bool {
 }
 
 fn parse_max_volume(scpd: &str) -> Option<u32> {
-    let doc = roxmltree::Document::parse(scpd.trim_start_matches('\u{feff}').trim()).ok()?;
+    let doc = parse_xml(scpd).ok()?;
     let variable = doc.descendants().find(|n| {
         n.tag_name().name() == "stateVariable"
             && n.children().any(|c| {

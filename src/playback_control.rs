@@ -43,8 +43,6 @@ mod imp {
         #[template_child]
         pub menu_button: TemplateChild<gtk::MenuButton>,
         #[template_child]
-        pub primary_menu: TemplateChild<gio::Menu>,
-        #[template_child]
         pub output_menu: TemplateChild<gio::Menu>,
     }
 
@@ -79,17 +77,6 @@ mod imp {
             self.parent_constructed();
 
             self.menu_button.set_primary(true);
-
-            // The submenus of a menu can not be template children, so this
-            // one is added to the section of the ReplayGain submenu here
-            let menu = self.primary_menu.get();
-            let section = (0..menu.n_items())
-                .filter_map(|i| menu.item_link(i, gio::MENU_LINK_SECTION))
-                .find(|s| s.item_link(0, gio::MENU_LINK_SUBMENU).is_some())
-                .and_downcast::<gio::Menu>();
-            if let Some(section) = section {
-                section.append_submenu(Some(&i18n("_Output Device")), &self.output_menu.get());
-            }
         }
     }
 
@@ -145,9 +132,12 @@ impl PlaybackControl {
         for (pos, (label, udn)) in items.iter().enumerate() {
             let pos = pos as i32;
             let item = gio::MenuItem::new(Some(label), None);
-            // An action that does not exist makes the item insensitive
+            // The action of the placeholder is always disabled
             item.set_action_and_target_value(
-                Some(udn.as_ref().map_or("win.no-output", |_| "win.output")),
+                Some(
+                    udn.as_ref()
+                        .map_or("win.output-placeholder", |_| "win.output"),
+                ),
                 udn.as_ref().map(|u| u.to_variant()).as_ref(),
             );
 

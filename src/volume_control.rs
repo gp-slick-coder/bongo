@@ -27,6 +27,9 @@ mod imp {
 
         pub toggle_mute: Cell<bool>,
         pub prev_volume: Cell<f64>,
+        // The mute state of this computer, while another output is active:
+        // whether it is muted, and the volume from before
+        pub local_mute: Cell<Option<(bool, f64)>>,
     }
 
     #[glib::object_subclass]
@@ -184,7 +187,33 @@ impl VolumeControl {
         self.imp().volume_scale.add_controller(controller);
     }
 
+    /// Every output has its own volume, so none may get the volume that was
+    /// muted on another one. Only the state of this computer is kept.
+    pub fn output_changed(&self, is_local: bool) {
+        let imp = self.imp();
+        let (muted, volume) = if is_local {
+            match imp.local_mute.take() {
+                Some(state) => state,
+                None => return,
+            }
+        } else {
+            if imp.local_mute.get().is_none() {
+                let state = (imp.toggle_mute.get(), imp.prev_volume.get());
+                imp.local_mute.set(Some(state));
+            }
+            (false, 0.0)
+        };
+        imp.prev_volume.set(volume);
+        if imp.toggle_mute.replace(muted) != muted {
+            self.notify("toggle-mute");
+        }
+    }
+
     fn toggle_mute(&self, muted: bool) {
+        // The volume of the output is not known yet
+        if !self.is_sensitive() {
+            return;
+        }
         if muted != self.imp().toggle_mute.replace(muted) {
             if muted {
                 let prev_value = self.imp().volume_scale.value();

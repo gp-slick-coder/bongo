@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     audio::{
+        backend::CoverFile,
         cover_cache::{CoverArt, CoverCache},
         tag_cache::{CachedTags, FileStamp, TagCache},
         workers::{self, Pool},
@@ -497,38 +498,44 @@ impl Song {
 
     /// Returns the path of the cached copy of the cover art, if it exists.
     ///
-    /// See [`Song::cache_cover`] to create it.
+    /// See [`Song::cover_file`] to create it.
     pub fn cover_cache(&self) -> Option<PathBuf> {
         let path = utils::cover_cache_path(self.imp().data.borrow().cover_uuid()?);
         path.exists().then_some(path)
     }
 
-    /// Writes a copy of the cover art into the cache directory, on a
-    /// worker thread, so that it can be referenced by URI.
+    /// Loads the cover art, if it is not loaded yet, and writes a copy of it
+    /// into the cache directory, so that it can be referenced by URI.
     ///
-    /// Resolves to the path of the copy, or `None` if the cover art is not
-    /// loaded, or the copy could not be written.
-    pub fn cache_cover(&self) -> impl Future<Output = Option<PathBuf>> {
-        let cover = self
-            .imp()
-            .data
-            .borrow()
-            .cover_art
-            .as_ref()
-            .map(|c| (c.uuid().to_string(), c.texture().clone()));
+    /// This starts right away, on a worker thread. The result can be awaited
+    /// on any thread. `None` if we already know that there is no cover art.
+    pub fn cover_file(&self) -> Option<CoverFile> {
+        let data = self.imp().data.borrow();
+        let uuid = data.cover_uuid()?.to_string();
+        let texture = data.cover_texture().cloned();
+        let path = data.file().path()?;
 
-        let task = cover.map(|(uuid, texture)| {
-            workers::spawn(Pool::Covers, move || {
-                utils::cache_cover_art(&uuid, &texture)
-            })
-        });
-
-        async move {
-            match task {
-                Some(task) => task.await.flatten(),
-                None => None,
-            }
+        let known = CoverCache::global().lock().unwrap().lookup_loaded(&uuid);
+        if texture.is_none() && matches!(known, Some(None)) {
+            return None;
         }
+        let texture = texture.or_else(|| Some(known??.texture().clone()));
+
+        let task = workers::spawn(Pool::Covers, {
+            let uuid = uuid.clone();
+            move || {
+                let cached = utils::cover_cache_path(&uuid);
+                if cached.exists() {
+                    return Some(cached);
+                }
+                let texture = match texture {
+                    Some(texture) => texture,
+                    None => CoverCache::load_for_path(&path, &uuid)?.texture().clone(),
+                };
+                utils::cache_cover_art(&uuid, &texture)
+            }
+        });
+        Some(CoverFile::new(uuid, async move { task.await.flatten() }))
     }
 
     pub fn duration(&self) -> u64 {

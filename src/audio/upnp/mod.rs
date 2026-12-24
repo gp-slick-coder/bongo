@@ -13,11 +13,14 @@ mod file_server;
 mod soap;
 mod tracker;
 
-use std::thread;
+use std::{
+    net::{IpAddr, Ipv4Addr, UdpSocket},
+    thread,
+};
 
 use async_channel::Sender;
-use gtk::glib;
-use log::error;
+use gtk::{gio, glib};
+use log::{debug, error};
 
 pub use self::{backend::UpnpBackend, discovery::Renderer};
 use crate::audio::PlaybackAction;
@@ -26,6 +29,33 @@ use crate::audio::PlaybackAction;
 /// sent from (UDP). It is fixed, so that a firewall rule can name it; if it is
 /// taken, another one is used.
 pub const PORT: u16 = 8099;
+
+fn socket_address(address: Ipv4Addr, port: u16) -> gio::InetSocketAddress {
+    gio::InetSocketAddress::new(&gio::InetAddress::from(IpAddr::V4(address)), port)
+}
+
+/// Calls `bind` with our port, or with 0 (any port) if that is taken.
+fn with_port<T>(bind: impl Fn(u16) -> Result<T, glib::Error>) -> Result<T, glib::Error> {
+    bind(PORT).or_else(|e| {
+        debug!("Port {PORT} is not available, using another one: {e}");
+        bind(0)
+    })
+}
+
+/// Our own address, as seen from a device in the network.
+fn local_address(remote: Ipv4Addr) -> Result<Ipv4Addr, glib::Error> {
+    // No message is sent, but the system chooses the address it would use
+    let address = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| s.connect((remote, PORT)).and_then(|_| s.local_addr()))
+        .map_err(|e| glib::Error::new(gio::IOErrorEnum::NetworkUnreachable, &e.to_string()))?;
+    match address.ip() {
+        IpAddr::V4(address) => Ok(address),
+        IpAddr::V6(_) => Err(glib::Error::new(
+            gio::IOErrorEnum::NotSupported,
+            "not an IPv4 address",
+        )),
+    }
+}
 
 /// The network thread, for as long as this exists.
 #[derive(Debug)]

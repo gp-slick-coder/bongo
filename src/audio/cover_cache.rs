@@ -19,7 +19,6 @@ use crate::utils;
 #[derive(Clone, Debug)]
 pub struct CoverArt {
     texture: gdk::Texture,
-    uuid: String,
     // The palette is only needed for the current song, so we compute it
     // on first use; it is shared by all songs using the same cover
     palette: Arc<OnceLock<Option<Vec<gdk::RGBA>>>>,
@@ -28,10 +27,6 @@ pub struct CoverArt {
 impl CoverArt {
     pub fn texture(&self) -> &gdk::Texture {
         self.texture.as_ref()
-    }
-
-    pub fn uuid(&self) -> &str {
-        &self.uuid
     }
 
     pub fn palette(&self) -> Option<&Vec<gdk::RGBA>> {
@@ -226,7 +221,6 @@ impl CoverCache {
 
         let res = Self::read_cover_texture(path).map(|texture| CoverArt {
             texture,
-            uuid: uuid.to_string(),
             palette: Arc::default(),
         });
 

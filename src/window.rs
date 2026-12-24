@@ -99,6 +99,9 @@ mod imp {
         pub notify_current_id: RefCell<Option<glib::SignalHandlerId>>,
         pub notify_peaks_id: RefCell<Option<glib::SignalHandlerId>>,
         pub notify_output_ids: RefCell<Vec<glib::SignalHandlerId>>,
+        pub outputs_changed_id: RefCell<Option<glib::SignalHandlerId>>,
+        // Repeats the search for outputs while the menu is open
+        pub output_search_id: RefCell<Option<glib::SourceId>>,
     }
 
     #[glib::object_subclass]
@@ -269,6 +272,8 @@ mod imp {
                 notify_current_id: RefCell::new(None),
                 notify_peaks_id: RefCell::new(None),
                 notify_output_ids: RefCell::default(),
+                outputs_changed_id: RefCell::default(),
+                output_search_id: RefCell::default(),
             }
         }
     }
@@ -395,6 +400,11 @@ impl Window {
                 }
             })
             .build()]);
+
+        // For the entry that is shown when there are no devices
+        let placeholder = gio::SimpleAction::new("output-placeholder", None);
+        placeholder.set_enabled(false);
+        self.add_action(&placeholder);
     }
 
     /// Searches for renderers, for as long as the menu is open.
@@ -404,25 +414,23 @@ impl Window {
             #[weak(rename_to = win)]
             self,
             move |button| {
+                if let Some(id) = win.imp().output_search_id.take() {
+                    id.remove();
+                }
                 if !button.is_active() {
                     return;
                 }
                 if let Some(player) = win.player() {
                     player.search_renderers();
                 }
-                glib::timeout_add_seconds_local(
+                let id = glib::timeout_add_seconds_local(
                     60,
                     clone!(
                         #[weak]
                         win,
-                        #[weak]
-                        button,
                         #[upgrade_or]
                         glib::ControlFlow::Break,
                         move || {
-                            if !button.is_active() {
-                                return glib::ControlFlow::Break;
-                            }
                             if let Some(player) = win.player() {
                                 player.search_renderers();
                             }
@@ -430,6 +438,7 @@ impl Window {
                         }
                     ),
                 );
+                win.imp().output_search_id.replace(Some(id));
             }
         ));
     }
@@ -440,20 +449,20 @@ impl Window {
         };
         let state = player.state();
         let last = self.imp().settings.string("last-renderer");
-        let mut renderers = state.renderers();
+        let mut outputs = state.outputs();
         // The one used last comes first
-        renderers.sort_by_key(|r| r.udn != last);
+        outputs.sort_by_key(|o| o.id != last);
 
         let active = state.output();
-        let items: Vec<(String, String)> = renderers
+        let items: Vec<(String, String)> = outputs
             .into_iter()
-            .map(|r| {
-                let name = if r.udn == last && active.is_none() {
-                    i18n_f("{} (last used)", &[&r.name])
+            .map(|o| {
+                let name = if o.id == last && active.is_none() {
+                    i18n_f("{} (last used)", &[&o.name])
                 } else {
-                    r.name
+                    o.name
                 };
-                (name, r.udn)
+                (name, o.id)
             })
             .collect();
         let placeholder = if state.searching() {
@@ -481,6 +490,10 @@ impl Window {
         self.imp()
             .playback_control
             .set_output_name(state.output_name().as_deref());
+        self.imp()
+            .playback_control
+            .volume_control()
+            .output_changed(state.output().is_none());
         // ReplayGain would have to change the audio data
         self.action_set_enabled("win.replaygain", player.replaygain_available());
         self.update_output_menu();
@@ -972,8 +985,8 @@ impl Window {
                     move |_, _| win.update_output()
                 ),
             );
-            let notify_renderers_id = state.connect_notify_local(
-                Some("n-renderers"),
+            let notify_searching_id = state.connect_notify_local(
+                Some("searching"),
                 clone!(
                     #[weak(rename_to = win)]
                     self,
@@ -981,7 +994,14 @@ impl Window {
                 ),
             );
             imp.notify_output_ids
-                .replace(vec![notify_output_id, notify_renderers_id]);
+                .replace(vec![notify_output_id, notify_searching_id]);
+            let outputs = state.outputs_model();
+            let outputs_changed_id = outputs.connect_items_changed(clone!(
+                #[weak(rename_to = win)]
+                self,
+                move |_, _, _, _| win.update_output_menu()
+            ));
+            imp.outputs_changed_id.replace(Some(outputs_changed_id));
         }
     }
 
@@ -1003,6 +1023,9 @@ impl Window {
             }
             for id in self.imp().notify_output_ids.take() {
                 state.disconnect(id);
+            }
+            if let Some(id) = self.imp().outputs_changed_id.take() {
+                state.outputs_model().disconnect(id);
             }
         }
     }

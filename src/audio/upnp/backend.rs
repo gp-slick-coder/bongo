@@ -7,6 +7,7 @@
 //! worker on the network thread, which talks to the renderer.
 
 use std::{
+    pin::pin,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -20,7 +21,8 @@ use super::{
     didl,
     discovery::Renderer,
     file_server::FileServer,
-    soap::{format_time, parse_time, Client, Error, Values},
+    local_address,
+    soap::{format_time, parse_time, Client, Error, Service, Values},
     tracker::{Change, Tracker, TransportState},
 };
 use crate::audio::{Backend, BackendEvent, PlaybackAction, Session, Track};
@@ -32,8 +34,19 @@ const QUIT_TIMEOUT: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(250);
 /// Failed requests in a row, until we give up on the renderer.
 const MAX_FAILURES: u32 = 3;
-/// Seconds between two changes of the volume.
+
+// The clock of the worker counts seconds, like the one of the tracker
+
+/// Between two changes of the volume.
 const VOLUME_INTERVAL: f64 = 0.1;
+/// Between two questions for the volume, and after we changed it.
+const VOLUME_POLL_INTERVAL: f64 = 2.0;
+/// Between two questions for the state, until the song has started.
+const START_POLL_INTERVAL: f64 = 0.3;
+const PLAYING_POLL_INTERVAL: f64 = 1.0;
+const PAUSED_POLL_INTERVAL: f64 = 2.0;
+/// Between two attempts to stop the renderer.
+const STOP_INTERVAL: f64 = 1.0;
 
 #[derive(Debug)]
 pub enum Command {
@@ -197,14 +210,25 @@ impl Wanted {
         }
     }
 
+    /// Whether we have to leave the renderer right away.
+    fn leaves(&self) -> bool {
+        self.disconnect || self.quit.is_some()
+    }
+
     /// Whether the current song is not wanted any more.
     fn supersedes(&self) -> bool {
-        self.disconnect || self.load.is_some() || self.quit.is_some()
+        self.leaves() || self.load.is_some()
     }
 }
 
-/// The renderer does not answer any more.
-struct Lost;
+/// Why we stopped in the middle of something.
+#[derive(Debug, PartialEq)]
+enum Abort {
+    /// The renderer does not answer any more.
+    Lost,
+    /// There is something more important to do.
+    Interrupted,
+}
 
 struct Output {
     renderer: Renderer,
@@ -216,6 +240,9 @@ struct Output {
     start: u64,
     /// Set while the renderer has our song
     tracker: Option<Tracker>,
+    /// We are done with our song, but the renderer did not confirm yet that
+    /// it stopped
+    unstopped: bool,
     /// Where to seek to when the song has started
     pending_seek: Option<u64>,
     next: Option<Track>,
@@ -227,6 +254,7 @@ struct Output {
     last_poll: f64,
     last_volume_poll: f64,
     last_volume_change: f64,
+    last_stop: f64,
 }
 
 struct Worker {
@@ -249,10 +277,12 @@ pub async fn run(commands: Receiver<Command>, events: Sender<PlaybackAction>) {
     let mut output: Option<Output> = None;
 
     loop {
+        let urgent = worker.wanted.leaves() || (output.is_some() && worker.wanted.supersedes());
         let command = match &output {
+            _ if urgent => None,
             Some(_) => {
                 let tick = glib::timeout_future(TICK);
-                match select(std::pin::pin!(worker.commands.recv()), tick).await {
+                match select(pin!(worker.commands.recv()), tick).await {
                     Either::Left((command, _)) => Some(command),
                     Either::Right(_) => None,
                 }
@@ -286,7 +316,7 @@ pub async fn run(commands: Receiver<Command>, events: Sender<PlaybackAction>) {
         let Some(current) = &mut output else {
             continue;
         };
-        if worker.step(current).await.is_err() {
+        if worker.step(current).await == Err(Abort::Lost) {
             warn!("{} does not answer any more", current.renderer.name);
             worker.send(current, BackendEvent::Lost);
             output = None;
@@ -314,7 +344,10 @@ impl Worker {
 
     fn connect(&self, renderer: Renderer, session: Session) -> Option<Output> {
         debug!("Connecting to {}", renderer.name);
-        match FileServer::new(renderer.local_address, renderer.address) {
+        // Our address may have changed since the renderer was found
+        let server = local_address(renderer.address)
+            .and_then(|local| FileServer::new(local, renderer.address));
+        match server {
             Ok(server) => Some(Output {
                 renderer,
                 server,
@@ -322,6 +355,7 @@ impl Worker {
                 track: None,
                 start: 0,
                 tracker: None,
+                unstopped: false,
                 pending_seek: None,
                 next: None,
                 next_sent: None,
@@ -331,6 +365,7 @@ impl Worker {
                 last_poll: f64::MIN,
                 last_volume_poll: f64::MIN,
                 last_volume_change: f64::MIN,
+                last_stop: f64::MIN,
             }),
             Err(e) => {
                 error!("Unable to start the file server: {e}");
@@ -342,56 +377,116 @@ impl Worker {
         }
     }
 
-    /// Stops the renderer, but only if it still has our song.
+    /// Leaves the renderer. It is stopped, but only if it still has our song.
     async fn release(&self, output: &mut Output, timeout: Duration) {
-        output.pending_seek = None;
-        output.next_sent = None;
-        if output.tracker.take().is_some() {
-            let _ = self
-                .client
-                .call(
-                    &output.renderer.av_transport,
-                    "Stop",
-                    &[("InstanceID", "0")],
-                    timeout,
-                )
-                .await;
+        if output.tracker.take().is_some() || output.unstopped {
+            let args = [("InstanceID", "0")];
+            let service = &output.renderer.av_transport;
+            let _ = self.client.call(service, "Stop", &args, timeout).await;
+        }
+    }
+
+    /// Sends a request, and takes in commands while it waits for the answer.
+    /// It does not wait any longer if we have to leave the renderer.
+    async fn call(
+        &mut self,
+        service: &Service,
+        action: &str,
+        args: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<Result<Values, Error>, Abort> {
+        let mut answer = pin!(self.client.call(service, action, args, timeout));
+        loop {
+            match select(answer.as_mut(), pin!(self.commands.recv())).await {
+                Either::Left((res, _)) => return Ok(res),
+                Either::Right((Ok(command), _)) => self.wanted.push(command),
+                Either::Right((Err(_), _)) => return Err(Abort::Interrupted),
+            }
+            if self.wanted.leaves() {
+                debug!("{action} was interrupted");
+                return Err(Abort::Interrupted);
+            }
         }
     }
 
     /// Sends a request to the transport of the renderer. If there is no
     /// answer, it tries again. `Ok(Err(_))` means that the request was refused.
     async fn transport(
-        &self,
+        &mut self,
         output: &mut Output,
         action: &str,
         args: &[(&str, &str)],
-    ) -> Result<Result<Values, Error>, Lost> {
+    ) -> Result<Result<Values, Error>, Abort> {
         let mut all_args = vec![("InstanceID", "0")];
         all_args.extend_from_slice(args);
         loop {
             debug!("{action}");
-            let res = self
-                .client
-                .call(
-                    &output.renderer.av_transport,
-                    action,
-                    &all_args,
-                    COMMAND_TIMEOUT,
-                )
-                .await;
-            match res {
+            let service = &output.renderer.av_transport;
+            match self
+                .call(service, action, &all_args, COMMAND_TIMEOUT)
+                .await?
+            {
                 Err(Error::Network(_)) => output.failed()?,
                 res => {
                     output.failures = 0;
                     return Ok(res);
                 }
             }
+            if self.wanted.supersedes() {
+                return Err(Abort::Interrupted);
+            }
         }
     }
 
-    async fn step(&mut self, output: &mut Output) -> Result<(), Lost> {
-        self.change_volume(output).await;
+    /// Stops our song. If that does not work, `step()` tries again.
+    async fn stop(&mut self, output: &mut Output) -> Result<(), Abort> {
+        output.pending_seek = None;
+        output.next_sent = None;
+        if output.tracker.take().is_some() {
+            output.unstopped = true;
+            output.last_stop = f64::MIN;
+        }
+        self.confirm_stop(output).await
+    }
+
+    async fn confirm_stop(&mut self, output: &mut Output) -> Result<(), Abort> {
+        let first = output.last_stop == f64::MIN;
+        if !output.unstopped || self.now() - output.last_stop < STOP_INTERVAL {
+            return Ok(());
+        }
+        output.last_stop = self.now();
+
+        // It may have stopped in the meantime, or play something else
+        if !first {
+            let Some((state, info)) = self.fetch_state(output).await? else {
+                return Ok(());
+            };
+            let uri = info.get("TrackURI").map_or("", |s| s);
+            if state == TransportState::Stopped || !(uri.is_empty() || output.server.serves(uri)) {
+                output.unstopped = false;
+                return Ok(());
+            }
+        }
+
+        debug!("Stop");
+        let args = [("InstanceID", "0")];
+        let service = &output.renderer.av_transport;
+        match self.call(service, "Stop", &args, POLL_TIMEOUT).await? {
+            Ok(_) => {
+                output.unstopped = false;
+                output.failures = 0;
+                Ok(())
+            }
+            Err(Error::Fault(..)) => {
+                output.failures = 0;
+                Ok(())
+            }
+            Err(Error::Network(_)) => output.failed(),
+        }
+    }
+
+    async fn step(&mut self, output: &mut Output) -> Result<(), Abort> {
+        self.change_volume(output).await?;
 
         if let Some(load) = self.wanted.load.take() {
             output.session = load.session;
@@ -402,7 +497,7 @@ impl Worker {
             if load.play && output.track.is_some() {
                 self.start(output).await?;
             } else {
-                self.release(output, COMMAND_TIMEOUT).await;
+                self.stop(output).await?;
             }
             self.receive();
         }
@@ -420,6 +515,7 @@ impl Worker {
             output.next = next;
         }
 
+        self.confirm_stop(output).await?;
         self.poll(output).await?;
         self.receive();
         if !self.wanted.supersedes() {
@@ -430,19 +526,19 @@ impl Worker {
     }
 
     /// Makes the renderer play the current song from `output.start`.
-    async fn start(&mut self, output: &mut Output) -> Result<(), Lost> {
+    async fn start(&mut self, output: &mut Output) -> Result<(), Abort> {
         let Some(track) = output.track.clone() else {
             return Ok(());
         };
         let path = track.path.clone().unwrap_or_default();
         let Some(mime) = didl::supported_mime_type(&path, &output.renderer.sink) else {
             debug!("{} does not support {}", output.renderer.name, track.uri);
-            self.release(output, COMMAND_TIMEOUT).await;
+            self.stop(output).await?;
             self.send(output, BackendEvent::Unsupported);
             return Ok(());
         };
 
-        let file = output.server.register(&path, &mime, track.cover.as_deref());
+        let file = output.server.register(&path, &mime, track.cover.as_ref());
         output.server.retain(&[&file.token]);
         let metadata = didl::metadata(&track, &mime, &file.url, file.cover_url.as_deref());
         let args = [
@@ -452,13 +548,18 @@ impl Worker {
 
         let mut res = self.transport(output, "SetAVTransportURI", &args).await?;
         if res.is_err() {
-            // Some renderers only accept a new song when they are stopped
+            // Some renderers only accept a new song when they are stopped,
+            // whoever started the old one
             let _ = self.transport(output, "Stop", &[]).await?;
             res = self.transport(output, "SetAVTransportURI", &args).await?;
+        }
+        if let Err(e) = res {
+            return self.refused(output, &track.uri, e).await;
         }
         output.next_sent = None;
         output.pending_seek = Some(output.start).filter(|s| *s > 0);
         output.tracker = Some(Tracker::new(file.token, track.duration, self.now()));
+        output.unstopped = false;
 
         // Do not even start, if there is something else to play by now
         self.receive();
@@ -466,14 +567,8 @@ impl Worker {
             return Ok(());
         }
 
-        if res.is_ok() {
-            res = self.transport(output, "Play", &[("Speed", "1")]).await?;
-        }
-        if let Err(e) = res {
-            warn!("{} refused {}: {e:?}", output.renderer.name, track.uri);
-            output.tracker = None;
-            self.send(output, BackendEvent::Failed);
-            return Ok(());
+        if let Err(e) = self.transport(output, "Play", &[("Speed", "1")]).await? {
+            return self.refused(output, &track.uri, e).await;
         }
         let now = self.now();
         if let Some(tracker) = &mut output.tracker {
@@ -483,7 +578,14 @@ impl Worker {
         Ok(())
     }
 
-    async fn seek(&mut self, output: &mut Output, position: u64) -> Result<(), Lost> {
+    async fn refused(&mut self, output: &mut Output, uri: &str, e: Error) -> Result<(), Abort> {
+        warn!("{} refused {uri}: {e:?}", output.renderer.name);
+        self.stop(output).await?;
+        self.send(output, BackendEvent::Failed);
+        Ok(())
+    }
+
+    async fn seek(&mut self, output: &mut Output, position: u64) -> Result<(), Abort> {
         let started = output.tracker.as_ref().map(|t| t.started());
         match started {
             // Not on the renderer (any more)
@@ -511,7 +613,7 @@ impl Worker {
         &mut self,
         output: &mut Output,
         transport: Transport,
-    ) -> Result<(), Lost> {
+    ) -> Result<(), Abort> {
         let now = self.now();
         let state = output
             .tracker
@@ -544,31 +646,31 @@ impl Worker {
                     }
                     // Not all renderers can pause
                     Err(_) => {
-                        self.release(output, COMMAND_TIMEOUT).await;
                         output.start = position;
+                        self.stop(output).await?;
                     }
                 }
             }
             (Transport::Pause, Some((true, false, _))) => {
                 output.start = output.pending_seek.unwrap_or(0);
-                self.release(output, COMMAND_TIMEOUT).await;
+                self.stop(output).await?;
             }
             (Transport::Pause, _) => (),
             (Transport::Stop, _) => {
-                self.release(output, COMMAND_TIMEOUT).await;
                 output.start = 0;
                 output.position = Some(0);
                 self.send(output, BackendEvent::Position(0, true));
+                self.stop(output).await?;
             }
         }
         Ok(())
     }
 
-    async fn change_volume(&mut self, output: &mut Output) {
+    async fn change_volume(&mut self, output: &mut Output) -> Result<(), Abort> {
         let now = self.now();
         let Some(service) = &output.renderer.rendering_control else {
             self.wanted.volume = None;
-            return;
+            return Ok(());
         };
         let args = [("InstanceID", "0"), ("Channel", "Master")];
 
@@ -580,26 +682,22 @@ impl Worker {
                 if output.volume.is_some_and(|v| v != value) {
                     let text = value.to_string();
                     let args = [args[0], args[1], ("DesiredVolume", text.as_str())];
-                    let res = self
-                        .client
-                        .call(service, "SetVolume", &args, POLL_TIMEOUT)
-                        .await;
-                    if res.is_ok() {
-                        output.volume = Some(value);
-                    }
+                    let res = self.call(service, "SetVolume", &args, POLL_TIMEOUT).await?;
+                    // If it failed, we do not know the volume any more: the
+                    // next answer is reported, whatever it is
+                    output.volume = res.is_ok().then_some(value);
                     output.last_volume_change = self.now();
                 }
-                return;
+                return Ok(());
             }
         }
 
         // Somebody can change the volume on the device; but right after we
         // changed it, the renderer may still report the old one
-        if now - output.last_volume_poll >= 2.0 && now - output.last_volume_change >= 2.0 {
-            let res = self
-                .client
-                .call(service, "GetVolume", &args, POLL_TIMEOUT)
-                .await;
+        if now - output.last_volume_poll >= VOLUME_POLL_INTERVAL
+            && now - output.last_volume_change >= VOLUME_POLL_INTERVAL
+        {
+            let res = self.call(service, "GetVolume", &args, POLL_TIMEOUT).await?;
             output.last_volume_poll = self.now();
             let value = res
                 .ok()
@@ -610,44 +708,54 @@ impl Worker {
                 self.send(output, BackendEvent::Volume(volume.min(1.0)));
             }
         }
+        Ok(())
     }
 
-    /// Asks the renderer what it is doing.
-    async fn poll(&mut self, output: &mut Output) -> Result<(), Lost> {
+    /// Asks the renderer for its state. `None` if there was no answer.
+    ///
+    /// A refused question is an answer, too: the renderer is there, but busy.
+    async fn fetch_state(
+        &mut self,
+        output: &mut Output,
+    ) -> Result<Option<(TransportState, Values)>, Abort> {
+        let args = [("InstanceID", "0")];
+        let mut answers = [Values::new(), Values::new()];
+        for (answer, action) in answers
+            .iter_mut()
+            .zip(["GetTransportInfo", "GetPositionInfo"])
+        {
+            let service = &output.renderer.av_transport;
+            match self.call(service, action, &args, POLL_TIMEOUT).await? {
+                Ok(values) => *answer = values,
+                Err(Error::Fault(..)) => (),
+                Err(Error::Network(_)) => {
+                    output.failed()?;
+                    return Ok(None);
+                }
+            }
+        }
+        output.failures = 0;
+        let [state, info] = answers;
+        let state = TransportState::parse(state.get("CurrentTransportState").map_or("", |s| s));
+        Ok(Some((state, info)))
+    }
+
+    /// Follows what the renderer is doing.
+    async fn poll(&mut self, output: &mut Output) -> Result<(), Abort> {
         let interval = match &output.tracker {
             None => return Ok(()),
-            Some(t) if !t.started() => 0.3,
-            Some(t) if t.playing() => 1.0,
-            Some(_) => 2.0,
+            Some(t) if !t.started() => START_POLL_INTERVAL,
+            Some(t) if t.playing() => PLAYING_POLL_INTERVAL,
+            Some(_) => PAUSED_POLL_INTERVAL,
         };
         if self.now() - output.last_poll < interval {
             return Ok(());
         }
         output.last_poll = self.now();
 
-        let args = [("InstanceID", "0")];
-        let service = &output.renderer.av_transport;
-        let state = self
-            .client
-            .call(service, "GetTransportInfo", &args, POLL_TIMEOUT)
-            .await;
-        let position = match &state {
-            Ok(_) => {
-                self.client
-                    .call(service, "GetPositionInfo", &args, POLL_TIMEOUT)
-                    .await
-            }
-            Err(_) => Ok(Values::new()),
+        let Some((state, info)) = self.fetch_state(output).await? else {
+            return Ok(());
         };
-        let (state, info) = match (state, position) {
-            (Ok(state), Ok(info)) => {
-                output.failures = 0;
-                (state, info)
-            }
-            _ => return output.failed(),
-        };
-
-        let state = TransportState::parse(state.get("CurrentTransportState").map_or("", |s| s));
         let uri = info.get("TrackURI").map_or("", |s| s);
         let position = info.get("RelTime").and_then(|t| parse_time(t));
         let now = self.now();
@@ -670,7 +778,7 @@ impl Worker {
             Change::NotStarted => {
                 let requested = output.server.requested(tracker.token());
                 let port = output.server.port();
-                self.release(output, COMMAND_TIMEOUT).await;
+                self.stop(output).await?;
                 self.send(
                     output,
                     if requested {
@@ -681,12 +789,13 @@ impl Worker {
                 );
             }
             Change::Ended => {
-                output.tracker = None;
-                output.next_sent = None;
                 output.start = 0;
-                // The renderer may already play a song we do not want
-                if state != TransportState::Stopped {
-                    let _ = self.transport(output, "Stop", &[]).await?;
+                if state == TransportState::Stopped {
+                    output.tracker = None;
+                    output.next_sent = None;
+                } else {
+                    // It already plays a song we do not want
+                    self.stop(output).await?;
                 }
                 self.send(output, BackendEvent::EndOfStream);
             }
@@ -723,7 +832,7 @@ impl Worker {
     }
 
     /// Tells the renderer which song comes next, for gapless playback.
-    async fn announce_next(&mut self, output: &mut Output) -> Result<(), Lost> {
+    async fn announce_next(&mut self, output: &mut Output) -> Result<(), Abort> {
         if !output.renderer.can_set_next || output.next == output.next_sent {
             return Ok(());
         }
@@ -739,7 +848,7 @@ impl Worker {
         });
         let (file, metadata) = match &next {
             Some((track, path, mime)) => {
-                let file = output.server.register(path, mime, track.cover.as_deref());
+                let file = output.server.register(path, mime, track.cover.as_ref());
                 let metadata = didl::metadata(track, mime, &file.url, file.cover_url.as_deref());
                 (Some(file), metadata)
             }
@@ -781,10 +890,10 @@ impl Worker {
 }
 
 impl Output {
-    fn failed(&mut self) -> Result<(), Lost> {
+    fn failed(&mut self) -> Result<(), Abort> {
         self.failures += 1;
         if self.failures >= MAX_FAILURES {
-            Err(Lost)
+            Err(Abort::Lost)
         } else {
             Ok(())
         }
@@ -793,6 +902,10 @@ impl Output {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, net::Ipv4Addr, rc::Rc};
+
+    use soup::prelude::*;
+
     use super::*;
 
     fn load(session: Session) -> Command {
@@ -848,5 +961,240 @@ mod tests {
         // The volume of this computer must never reach a renderer
         assert!(wanted.volume.is_none());
         assert!(wanted.disconnect);
+    }
+
+    /// A renderer that can misbehave.
+    #[derive(Default)]
+    struct Fake {
+        /// These actions are refused.
+        refuse: Vec<&'static str>,
+        /// This action is never answered.
+        hang: Option<&'static str>,
+        playing: bool,
+        paused: bool,
+        uri: String,
+        log: Vec<String>,
+    }
+
+    type SharedFake = Rc<RefCell<Fake>>;
+
+    const LOCALHOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
+
+    fn answer(fake: &SharedFake, msg: &soup::ServerMessage) {
+        let headers = msg.request_headers().unwrap();
+        let action = headers.one("SOAPAction").unwrap();
+        let action = action.split('#').nth(1).unwrap().trim_matches('"');
+        let body = msg.request_body().unwrap().flatten();
+        let body = String::from_utf8(body.unwrap().to_vec()).unwrap();
+
+        let mut fake = fake.borrow_mut();
+        if !action.starts_with("Get") {
+            fake.log.push(action.to_string());
+        }
+        if fake.hang == Some(action) {
+            msg.pause();
+            return;
+        }
+        if fake.refuse.contains(&action) {
+            msg.set_status(500, None);
+            return;
+        }
+        match action {
+            "SetAVTransportURI" => {
+                let uri = body.split("<CurrentURI>").nth(1).unwrap();
+                fake.uri = uri.split('<').next().unwrap().to_string();
+            }
+            "Play" => (fake.playing, fake.paused) = (true, false),
+            "Pause" => fake.paused = true,
+            "Stop" => (fake.playing, fake.paused) = (false, false),
+            _ => (),
+        }
+        let state = match (fake.playing, fake.paused) {
+            (true, true) => "PAUSED_PLAYBACK",
+            (true, false) => "PLAYING",
+            _ => "STOPPED",
+        };
+        let values = format!(
+            "<CurrentTransportState>{state}</CurrentTransportState><CurrentVolume>20</CurrentVolume>\
+             <TrackURI>{}</TrackURI><RelTime>0:00:05</RelTime>",
+            fake.uri
+        );
+        let body = format!("<r><{action}Response>{values}</{action}Response></r>");
+        msg.set_response(Some("text/xml"), soup::MemoryUse::Copy, body.as_bytes());
+        msg.set_status(200, None);
+    }
+
+    /// Runs `test` with a worker that is connected to a fake renderer.
+    fn with_fake<F: std::future::Future<Output = ()>>(
+        test: impl FnOnce(SharedFake, Sender<Command>, Receiver<PlaybackAction>) -> F,
+    ) {
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                let fake = SharedFake::default();
+                let server = soup::Server::builder().build();
+                let shared = fake.clone();
+                server.add_handler(None, move |_, msg, _, _| answer(&shared, msg));
+                let address = super::super::socket_address(LOCALHOST, 0);
+                server
+                    .listen(&address, soup::ServerListenOptions::empty())
+                    .unwrap();
+                let port = server.uris().first().unwrap().port();
+
+                let service = |name: &str| Service {
+                    service_type: format!("urn:schemas-upnp-org:service:{name}:1"),
+                    control_url: format!("http://{LOCALHOST}:{port}/{name}"),
+                };
+                let renderer = Renderer {
+                    udn: "uuid:fake".to_string(),
+                    name: "Fake".to_string(),
+                    address: LOCALHOST,
+                    location: String::new(),
+                    av_transport: service("AVTransport"),
+                    rendering_control: Some(service("RenderingControl")),
+                    max_volume: 100,
+                    can_set_next: false,
+                    sink: Vec::new(),
+                };
+                let (commands, receiver) = async_channel::unbounded();
+                let (sender, events) = async_channel::unbounded();
+                context.spawn_local(run(receiver, sender));
+                commands
+                    .try_send(Command::Connect(Box::new(renderer), 1))
+                    .unwrap();
+                context.block_on(test(fake, commands, events));
+            })
+            .unwrap();
+    }
+
+    fn song() -> Command {
+        Command::Load(Load {
+            track: Some(Track {
+                uri: "file:///song.flac".to_string(),
+                path: Some("/song.flac".into()),
+                title: "Song".to_string(),
+                artist: String::new(),
+                album: String::new(),
+                duration: 100,
+                cover: None,
+            }),
+            start: 0,
+            play: true,
+            session: 1,
+        })
+    }
+
+    async fn wait_for(what: &str, condition: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !condition() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "waiting: {}",
+                what
+            );
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn sleep(secs: f64) {
+        glib::timeout_future(Duration::from_secs_f64(secs)).await;
+    }
+
+    fn volumes(events: &Receiver<PlaybackAction>) -> Vec<f64> {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| match e {
+                PlaybackAction::Backend(_, BackendEvent::Volume(v)) => Some(v),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn lost(events: &Receiver<PlaybackAction>) -> bool {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|e| matches!(e, PlaybackAction::Backend(_, BackendEvent::Lost)))
+    }
+
+    #[test]
+    fn a_refused_stop_is_repeated() {
+        with_fake(|fake, commands, _events| async move {
+            commands.try_send(song()).unwrap();
+            wait_for("start", || fake.borrow().playing).await;
+            fake.borrow_mut().refuse = vec!["Stop"];
+            commands.try_send(Command::Stop).unwrap();
+            wait_for("stop", || fake.borrow().log.iter().any(|a| a == "Stop")).await;
+            assert!(fake.borrow().playing);
+            fake.borrow_mut().refuse.clear();
+            wait_for("second stop", || !fake.borrow().playing).await;
+        });
+    }
+
+    #[test]
+    fn a_stop_is_not_repeated_for_somebody_else() {
+        with_fake(|fake, commands, _events| async move {
+            commands.try_send(song()).unwrap();
+            wait_for("start", || fake.borrow().playing).await;
+            fake.borrow_mut().refuse = vec!["Stop"];
+            commands.try_send(Command::Stop).unwrap();
+            wait_for("stop", || fake.borrow().log.iter().any(|a| a == "Stop")).await;
+            fake.borrow_mut().uri = "http://192.168.0.7/radio".to_string();
+            fake.borrow_mut().refuse.clear();
+            sleep(2.0).await;
+            assert!(fake.borrow().playing);
+        });
+    }
+
+    #[test]
+    fn a_hanging_renderer_does_not_delay_leaving() {
+        with_fake(|fake, commands, _events| async move {
+            fake.borrow_mut().hang = Some("Play");
+            commands.try_send(song()).unwrap();
+            wait_for("play", || fake.borrow().log.iter().any(|a| a == "Play")).await;
+
+            let (sender, receiver) = mpsc::channel();
+            let now = Instant::now();
+            commands.try_send(Command::Quit(sender)).unwrap();
+            wait_for("quit", || receiver.try_recv().is_ok()).await;
+            assert!(now.elapsed() < Duration::from_millis(500));
+            assert_eq!(fake.borrow().log.last().unwrap(), "Stop");
+        });
+    }
+
+    #[test]
+    fn quitting_stops_a_paused_renderer() {
+        with_fake(|fake, commands, _events| async move {
+            commands.try_send(song()).unwrap();
+            wait_for("start", || fake.borrow().playing).await;
+            commands.try_send(Command::Pause).unwrap();
+            wait_for("pause", || fake.borrow().paused).await;
+            sleep(1.0).await;
+
+            let (sender, receiver) = mpsc::channel();
+            commands.try_send(Command::Quit(sender)).unwrap();
+            wait_for("quit", || receiver.try_recv().is_ok()).await;
+            assert!(!fake.borrow().playing);
+        });
+    }
+
+    #[test]
+    fn refused_questions_do_not_disconnect() {
+        with_fake(|fake, commands, events| async move {
+            commands.try_send(song()).unwrap();
+            wait_for("start", || fake.borrow().playing).await;
+            fake.borrow_mut().refuse = vec!["GetPositionInfo", "GetTransportInfo"];
+            sleep(4.5).await;
+            assert!(!lost(&events));
+        });
+    }
+
+    #[test]
+    fn a_failed_volume_change_is_corrected() {
+        with_fake(|fake, commands, events| async move {
+            sleep(0.6).await;
+            assert_eq!(volumes(&events), [0.2]);
+            fake.borrow_mut().refuse = vec!["SetVolume"];
+            commands.try_send(Command::SetVolume(0.9)).unwrap();
+            sleep(3.0).await;
+            assert_eq!(volumes(&events), [0.2]);
+        });
     }
 }

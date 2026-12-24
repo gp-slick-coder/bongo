@@ -1,17 +1,51 @@
 // SPDX-FileCopyrightText: 2026  Bongo contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::path::PathBuf;
+use std::{fmt, future::Future, path::PathBuf};
 
+use futures::future::{BoxFuture, FutureExt, Shared};
 use gtk::prelude::*;
 
-use crate::{audio::Song, utils};
+use crate::audio::Song;
 
 /// Identifies one `load()` or one change of the output.
 ///
 /// It only ever grows. Backends send it back with every event, so that late
 /// events of a previous song can be told apart, and dropped.
 pub type Session = u64;
+
+/// The cached copy of a cover art, which may still have to be written.
+#[derive(Clone)]
+pub struct CoverFile {
+    uuid: String,
+    path: Shared<BoxFuture<'static, Option<PathBuf>>>,
+}
+
+impl CoverFile {
+    pub fn new(uuid: String, path: impl Future<Output = Option<PathBuf>> + Send + 'static) -> Self {
+        Self {
+            uuid,
+            path: path.boxed().shared(),
+        }
+    }
+
+    /// Waits for the copy. `None` if there is no cover art after all.
+    pub async fn path(&self) -> Option<PathBuf> {
+        self.path.clone().await
+    }
+}
+
+impl PartialEq for CoverFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.uuid == other.uuid
+    }
+}
+
+impl fmt::Debug for CoverFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("CoverFile").field(&self.uuid).finish()
+    }
+}
 
 /// What a backend needs to know about a song.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,8 +57,8 @@ pub struct Track {
     pub album: String,
     /// In seconds; 0 if it is not known.
     pub duration: u64,
-    /// Where the cover art is going to be cached. The file may not exist (yet).
-    pub cover: Option<PathBuf>,
+    /// Only set if the backend shows it, see [`Song::cover_file`].
+    pub cover: Option<CoverFile>,
 }
 
 impl From<&Song> for Track {
@@ -36,7 +70,7 @@ impl From<&Song> for Track {
             artist: song.artist(),
             album: song.album(),
             duration: song.duration(),
-            cover: song.cover_uuid().map(|uuid| utils::cover_cache_path(&uuid)),
+            cover: None,
         }
     }
 }

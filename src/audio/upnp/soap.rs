@@ -133,9 +133,13 @@ fn envelope(service_type: &str, action: &str, args: &[(&str, &str)]) -> String {
     )
 }
 
+/// Parses the answer of a device. Some start with a byte order mark.
+pub fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>, roxmltree::Error> {
+    roxmltree::Document::parse(xml.trim_start_matches('\u{feff}').trim())
+}
+
 fn parse_response(xml: &str, action: &str) -> Result<Values, Error> {
-    let doc = roxmltree::Document::parse(xml.trim_start_matches('\u{feff}').trim())
-        .map_err(|e| Error::Network(format!("bad answer: {e}")))?;
+    let doc = parse_xml(xml).map_err(|e| Error::Network(format!("bad answer: {e}")))?;
     let name = format!("{action}Response");
     let response = doc
         .descendants()
@@ -153,7 +157,7 @@ fn parse_response(xml: &str, action: &str) -> Result<Values, Error> {
 
 fn parse_fault(xml: &str, status: u32) -> Error {
     let text = |name: &str| {
-        roxmltree::Document::parse(xml.trim()).ok().and_then(|doc| {
+        parse_xml(xml).ok().and_then(|doc| {
             doc.descendants()
                 .find(|n| n.tag_name().name() == name)
                 .and_then(|n| n.text().map(|t| t.trim().to_string()))

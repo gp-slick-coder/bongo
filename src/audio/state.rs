@@ -3,14 +3,23 @@
 
 use std::cell::{Cell, RefCell};
 
-use gtk::{gdk, glib, prelude::*, subclass::prelude::*};
+use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
 
-use crate::audio::{upnp::Renderer, PlaybackState, Song};
+use crate::audio::{PlaybackState, Song};
+
+/// Something that can play songs, other than this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Output {
+    /// Never changes, not even when the output gets a new name.
+    pub id: String,
+    pub name: String,
+    pub has_volume: bool,
+}
 
 mod imp {
     use glib::{
         ParamSpec, ParamSpecBoolean, ParamSpecDouble, ParamSpecObject, ParamSpecString,
-        ParamSpecUInt, ParamSpecUInt64,
+        ParamSpecUInt64,
     };
     use once_cell::sync::Lazy;
 
@@ -23,11 +32,12 @@ mod imp {
         pub current_song: RefCell<Option<Song>>,
         pub cover_handler: RefCell<Option<glib::SignalHandlerId>>,
         pub volume: Cell<f64>,
-        // Not known right after a renderer was selected
+        // Not known right after another output was selected
         pub volume_known: Cell<bool>,
-        // The active renderer; None is this computer
-        pub output: RefCell<Option<Renderer>>,
-        pub renderers: RefCell<Vec<Renderer>>,
+        // The active output; None is this computer
+        pub output: RefCell<Option<Output>>,
+        // The outputs we know, in glib::BoxedAnyObject
+        pub outputs: gio::ListStore,
         pub searching: Cell<bool>,
     }
 
@@ -45,7 +55,7 @@ mod imp {
                 volume: Cell::new(1.0),
                 volume_known: Cell::new(true),
                 output: RefCell::default(),
-                renderers: RefCell::default(),
+                outputs: gio::ListStore::new::<glib::BoxedAnyObject>(),
                 searching: Cell::new(false),
             }
         }
@@ -80,7 +90,7 @@ mod imp {
                         .read_only()
                         .build(),
                     ParamSpecString::builder("output-name").read_only().build(),
-                    ParamSpecUInt::builder("n-renderers").read_only().build(),
+                    ParamSpecBoolean::builder("searching").read_only().build(),
                 ]
             });
             PROPERTIES.as_ref()
@@ -96,7 +106,7 @@ mod imp {
                 "volume-known" => obj.volume_known().to_value(),
                 "has-volume" => obj.has_volume().to_value(),
                 "output-name" => obj.output_name().to_value(),
-                "n-renderers" => (self.renderers.borrow().len() as u32).to_value(),
+                "searching" => obj.searching().to_value(),
 
                 // These are proxies for Song properties
                 "title" => obj.title().to_value(),
@@ -252,53 +262,71 @@ impl PlayerState {
     /// Whether the output has a volume that can be changed.
     pub fn has_volume(&self) -> bool {
         let output = self.imp().output.borrow();
-        output
-            .as_ref()
-            .is_none_or(|r| r.rendering_control.is_some())
+        output.as_ref().is_none_or(|o| o.has_volume)
     }
 
-    /// The unique device name of the active renderer; `None` if the music is
-    /// played on this computer.
+    /// The ID of the active output; `None` if the music is played on this
+    /// computer.
     pub fn output(&self) -> Option<String> {
-        self.imp().output.borrow().as_ref().map(|r| r.udn.clone())
+        self.imp().output.borrow().as_ref().map(|o| o.id.clone())
     }
 
     pub fn output_name(&self) -> Option<String> {
-        self.imp().output.borrow().as_ref().map(|r| r.name.clone())
+        self.imp().output.borrow().as_ref().map(|o| o.name.clone())
     }
 
-    pub fn set_output(&self, renderer: Option<&Renderer>) {
-        self.imp().output.replace(renderer.cloned());
-        self.imp().volume_known.set(renderer.is_none());
+    pub fn set_output(&self, output: Option<Output>) {
+        self.imp().volume_known.set(output.is_none());
+        self.imp().output.replace(output);
         self.notify("volume-known");
         self.notify("has-volume");
         self.notify("output-name");
     }
 
-    /// The known renderers, including the active one.
-    pub fn renderers(&self) -> Vec<Renderer> {
-        let mut renderers = self.imp().renderers.borrow().clone();
-        if let Some(output) = &*self.imp().output.borrow() {
-            if !renderers.iter().any(|r| r.udn == output.udn) {
-                renderers.push(output.clone());
-            }
-        }
-        renderers
+    /// The model of the known outputs, for its signals.
+    pub fn outputs_model(&self) -> gio::ListModel {
+        self.imp().outputs.clone().upcast()
     }
 
-    pub fn renderer(&self, udn: &str) -> Option<Renderer> {
-        self.renderers().into_iter().find(|r| r.udn == udn)
+    /// The known outputs, including the active one.
+    pub fn outputs(&self) -> Vec<Output> {
+        let mut outputs: Vec<Output> = self
+            .imp()
+            .outputs
+            .iter::<glib::BoxedAnyObject>()
+            .flatten()
+            .map(|o| o.borrow::<Output>().clone())
+            .collect();
+        if let Some(active) = &*self.imp().output.borrow() {
+            if !outputs.iter().any(|o| o.id == active.id) {
+                outputs.push(active.clone());
+            }
+        }
+        outputs
+    }
+
+    pub fn set_outputs(&self, outputs: Vec<Output>) {
+        let store = &self.imp().outputs;
+        let same = store.n_items() as usize == outputs.len()
+            && store
+                .iter::<glib::BoxedAnyObject>()
+                .flatten()
+                .zip(&outputs)
+                .all(|(old, new)| *old.borrow::<Output>() == *new);
+        if !same {
+            let items: Vec<_> = outputs.into_iter().map(glib::BoxedAnyObject::new).collect();
+            store.splice(0, store.n_items(), &items);
+        }
     }
 
     pub fn searching(&self) -> bool {
         self.imp().searching.get()
     }
 
-    /// Notifies `n-renderers`, even if only the devices themselves changed.
-    pub fn set_renderers(&self, renderers: Vec<Renderer>, searching: bool) {
-        self.imp().renderers.replace(renderers);
-        self.imp().searching.set(searching);
-        self.notify("n-renderers");
+    pub fn set_searching(&self, searching: bool) {
+        if self.imp().searching.replace(searching) != searching {
+            self.notify("searching");
+        }
     }
 }
 
