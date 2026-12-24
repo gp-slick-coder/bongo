@@ -206,8 +206,9 @@ check_potfiles() {
 
     ui_files=(`/usr/bin/grep -lIrE '[C]?_\(' src/gtk/*.blp`)
 
-    # Get Rust files with regex 'i18n[!]?\('.
-    rs_files=(`/usr/bin/grep -lIrE 'i18n[!]?\(' --exclude=src/i18n.rs src/*`)
+    # Get Rust files with regex 'i18n(_f|_k)?[!]?\('. This also matches the
+    # plural variants, like 'ni18n_f('.
+    rs_files=(`/usr/bin/grep -lIrE 'i18n(_f|_k)?[!]?\(' --exclude=src/i18n.rs src/*`)
 
     # Remove common files
     to_diff1=("${ui_potfiles[@]}")
