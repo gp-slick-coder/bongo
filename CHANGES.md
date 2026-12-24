@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [unreleased]
+## [2026.12.24] - 2026-12-24
 
 ### Added
 
@@ -12,13 +12,15 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Bongo needs `libsoup` 3.2 or newer; the package and the install script take
+  care of it
+- The version number is the date of the release
+
 ### Fixed
 
 - Do not start the first song for a moment at the end of the playlist
 - Show the right waveform after changing songs while a waveform is still being
   computed, and replace wrong waveforms in the cache
-
-### Removed
 
 ## [2026.12.1] - 2026-12-22
 

@@ -61,6 +61,15 @@
     <control>touch</control>
   </recommends>
   <releases>
+    <release version="2026.12.24" date="2026-12-24">
+      <description>
+        <ul>
+          <li>Play on UPnP/DLNA devices in the network</li>
+          <li>Show the right waveform after changing songs quickly</li>
+          <li>Do not start the first song for a moment at the end of the playlist</li>
+        </ul>
+      </description>
+    </release>
     <release version="2026.12.1" date="2026-12-22">
       <description>
         <ul>
